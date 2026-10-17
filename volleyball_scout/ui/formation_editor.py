@@ -132,8 +132,8 @@ class FormationCourtWidget(QWidget):
         outer = self._outer_rect()
         half = self._team_half_rect()
 
-        p.setPen(QPen(QColor("#8BAFE7"), 1))
-        p.setBrush(QColor("#5D8CD8"))
+        p.setPen(QPen(QColor("#334155"), 1))
+        p.setBrush(QColor("#16275B"))
         p.drawRoundedRect(outer, 8, 8)
 
         p.setPen(QPen(QColor("#FFFFFF"), 2))
@@ -370,7 +370,7 @@ class RotationSelector(QWidget):
             r = i + 1
             if r == self._current:
                 btn.setStyleSheet(
-                    "font-weight: bold; background-color: #E95420; color: white;"
+                    "font-weight: bold; background-color: #0EA5E9; color: white;"
                     "border: 2px solid #C2410C; border-radius: 18px;"
                 )
             else:

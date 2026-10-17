@@ -118,71 +118,70 @@ except ImportError:
         get_section_icon = None
 
 
-# DARK THEME STYLESHEET
+# DARK THEME STYLESHEET (palette blu sportiva)
 DARK_STYLESHEET = """
 QMainWindow, QWidget, QDialog {
-    background-color: #2B211C;
-    color: #F6EFE9;
+    background-color: #0F172A;
+    color: #F1F5F9;
 }
 
 QMenuBar {
-    background-color: #3A2D27;
-    color: #F6EFE9;
-    border-bottom: 1px solid #6E4B32;
+    background-color: #1E293B;
+    color: #F1F5F9;
+    border-bottom: 1px solid #334155;
 }
 
 QMenuBar::item:selected {
-    background-color: #6E4B32;
+    background-color: #243B5E;
 }
 
 QMenu {
-    background-color: #3A2D27;
-    color: #F6EFE9;
-    border: 1px solid #6E4B32;
+    background-color: #1E293B;
+    color: #F1F5F9;
+    border: 1px solid #334155;
 }
 
 QMenu::item:selected {
-    background-color: #E95420;
+    background-color: #0EA5E9;
     color: #ffffff;
 }
 
 QLabel, QCheckBox, QRadioButton {
-    color: #F6EFE9;
+    color: #F1F5F9;
 }
 
 QPushButton {
-    background-color: #8A613F;
+    background-color: #25466B;
     color: white;
-    border: 1px solid #6E4B32;
+    border: none;
     border-radius: 6px;
     padding: 6px 12px;
     font-weight: bold;
 }
 
 QPushButton:hover {
-    background-color: #A5784D;
+    background-color: #2F5680;
 }
 
 QPushButton:pressed {
-    background-color: #6E4B32;
+    background-color: #1B3554;
 }
 
 QPushButton:disabled {
-    background-color: #4F4035;
-    color: #9D8878;
-    border-color: #4F4035;
+    background-color: #1B2433;
+    color: #64748B;
 }
 
 QTableWidget, QListWidget, QComboBox, QLineEdit, QTextEdit {
-    background-color: #3A2D27;
-    color: #F6EFE9;
-    border: 1px solid #6E4B32;
+    background-color: #1E293B;
+    color: #F1F5F9;
+    border: 1px solid #334155;
     border-radius: 6px;
 }
 
 QTableWidget {
-    alternate-background-color: #5A3D2A;
-    gridline-color: #6E4B32;
+    alternate-background-color: #172136;
+    gridline-color: #334155;
 }
 
 QTableWidget::item {
@@ -191,33 +190,33 @@ QTableWidget::item {
 }
 
 QTableWidget::item:selected, QListWidget::item:selected {
-    background-color: #E95420;
+    background-color: #0EA5E9;
     color: white;
 }
 
 QHeaderView::section {
-    background-color: #3A2D27;
-    color: #F6EFE9;
+    background-color: #1E293B;
+    color: #F1F5F9;
     padding: 4px;
-    border: 1px solid #6E4B32;
+    border: 1px solid #334155;
 }
 
 QScrollBar:vertical {
-    background-color: #2B211C;
+    background-color: #0F172A;
     width: 12px;
 }
 
 QScrollBar::handle:vertical {
-    background-color: #8A613F;
+    background-color: #33415C;
     border-radius: 6px;
 }
 
 QScrollBar::handle:vertical:hover {
-    background-color: #A5784D;
+    background-color: #475569;
 }
 
 QStackedWidget {
-    background-color: #2B211C;
+    background-color: #0F172A;
 }
 
 QRadioButton::indicator {
@@ -226,28 +225,28 @@ QRadioButton::indicator {
 }
 
 QRadioButton::indicator:unchecked {
-    background-color: #4F4035;
-    border: 2px solid #7D6757;
+    background-color: #1B2433;
+    border: 2px solid #475569;
     border-radius: 8px;
 }
 
 QRadioButton::indicator:checked {
-    background-color: #E95420;
-    border: 2px solid #E95420;
+    background-color: #0EA5E9;
+    border: 2px solid #38BDF8;
     border-radius: 8px;
 }
 
 QLineEdit, QTextEdit {
     padding: 6px;
-    selection-background-color: #E95420;
+    selection-background-color: #0EA5E9;
 }
 
 QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
-    border: 2px solid #E95420;
+    border: 2px solid #38BDF8;
 }
 
 QGroupBox {
-    border: 1px solid #6E4B32;
+    border: 1px solid #334155;
     border-radius: 8px;
     margin-top: 10px;
     padding-top: 10px;
@@ -257,75 +256,74 @@ QGroupBox::title {
     subcontrol-origin: margin;
     left: 8px;
     padding: 0 4px;
-    color: #E95420;
+    color: #38BDF8;
 }
 """
 
 # LIGHT THEME STYLESHEET
 LIGHT_STYLESHEET = """
 QMainWindow, QWidget, QDialog {
-    background-color: #FFF7F2;
-    color: #2B211C;
+    background-color: #F8FAFC;
+    color: #0F172A;
 }
 
 QMenuBar {
-    background-color: #F6EAE4;
-    color: #2B211C;
-    border-bottom: 1px solid #D8B7AA;
+    background-color: #F1F5F9;
+    color: #0F172A;
+    border-bottom: 1px solid #CBD5E1;
 }
 
 QMenuBar::item:selected {
-    background-color: #EDD7CE;
+    background-color: #E2E8F0;
 }
 
 QMenu {
-    background-color: #FFF7F2;
-    color: #2B211C;
-    border: 1px solid #D8B7AA;
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
 }
 
 QMenu::item:selected {
-    background-color: #E95420;
+    background-color: #0284C7;
     color: #ffffff;
 }
 
 QLabel, QCheckBox, QRadioButton {
-    color: #2B211C;
+    color: #0F172A;
 }
 
 QPushButton {
-    background-color: #E95420;
+    background-color: #0284C7;
     color: white;
-    border: 1px solid #C7451A;
+    border: none;
     border-radius: 6px;
     padding: 6px 12px;
     font-weight: bold;
 }
 
 QPushButton:hover {
-    background-color: #F06B3C;
+    background-color: #0EA5E9;
 }
 
 QPushButton:pressed {
-    background-color: #C7451A;
+    background-color: #0369A1;
 }
 
 QPushButton:disabled {
-    background-color: #E6CDC2;
-    color: #9D7E72;
-    border-color: #D8B7AA;
+    background-color: #E2E8F0;
+    color: #64748B;
 }
 
 QTableWidget, QListWidget, QComboBox, QLineEdit, QTextEdit {
     background-color: #FFFFFF;
-    color: #2B211C;
-    border: 1px solid #D8B7AA;
+    color: #0F172A;
+    border: 1px solid #CBD5E1;
     border-radius: 6px;
 }
 
 QTableWidget {
-    alternate-background-color: #FFF1EA;
-    gridline-color: #E6CDC2;
+    alternate-background-color: #F1F5F9;
+    gridline-color: #E2E8F0;
 }
 
 QTableWidget::item {
@@ -334,33 +332,33 @@ QTableWidget::item {
 }
 
 QTableWidget::item:selected, QListWidget::item:selected {
-    background-color: #E95420;
+    background-color: #0284C7;
     color: white;
 }
 
 QHeaderView::section {
-    background-color: #F6EAE4;
-    color: #2B211C;
+    background-color: #F1F5F9;
+    color: #0F172A;
     padding: 4px;
-    border: 1px solid #D8B7AA;
+    border: 1px solid #CBD5E1;
 }
 
 QScrollBar:vertical {
-    background-color: #FFF7F2;
+    background-color: #F8FAFC;
     width: 12px;
 }
 
 QScrollBar::handle:vertical {
-    background-color: #D1B2A6;
+    background-color: #CBD5E1;
     border-radius: 6px;
 }
 
 QScrollBar::handle:vertical:hover {
-    background-color: #C39B8C;
+    background-color: #94A3B8;
 }
 
 QStackedWidget {
-    background-color: #FFF7F2;
+    background-color: #F8FAFC;
 }
 
 QRadioButton::indicator {
@@ -370,27 +368,27 @@ QRadioButton::indicator {
 
 QRadioButton::indicator:unchecked {
     background-color: #FFFFFF;
-    border: 2px solid #D8B7AA;
+    border: 2px solid #CBD5E1;
     border-radius: 8px;
 }
 
 QRadioButton::indicator:checked {
-    background-color: #E95420;
-    border: 2px solid #E95420;
+    background-color: #0284C7;
+    border: 2px solid #0284C7;
     border-radius: 8px;
 }
 
 QLineEdit, QTextEdit {
     padding: 6px;
-    selection-background-color: #E95420;
+    selection-background-color: #0284C7;
 }
 
 QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
-    border: 2px solid #E95420;
+    border: 2px solid #0284C7;
 }
 
 QGroupBox {
-    border: 1px solid #D8B7AA;
+    border: 1px solid #CBD5E1;
     border-radius: 8px;
     margin-top: 10px;
     padding-top: 10px;
@@ -400,7 +398,7 @@ QGroupBox::title {
     subcontrol-origin: margin;
     left: 8px;
     padding: 0 4px;
-    color: #C7451A;
+    color: #0369A1;
 }
 """
 
@@ -489,7 +487,7 @@ class PlaceholderWidget(QWidget):
         font = QFont()
         font.setPointSize(14)
         label.setFont(font)
-        label.setStyleSheet("color: #9D8878;")
+        label.setStyleSheet("color: #94A3B8;")
 
         layout.addWidget(label)
         layout.addStretch()
@@ -570,9 +568,9 @@ class DashboardView(QWidget):
                 "section_id": "stats",
             },
             {
-                "title": "Dashboard",
-                "description": "Aggiorna la schermata principale",
-                "section_id": "dashboard",
+                "title": "Video Analisi AI",
+                "description": "Analisi video con AI",
+                "section_id": "video_analisi",
             },
         ]
 
@@ -592,44 +590,34 @@ class DashboardView(QWidget):
         # Restituisce il foglio di stile per le carte in base al tema.
         if self.is_dark_theme:
             return """
-                QPushButton {
-                    background-color: #3A2D27;
-                    color: #F6EFE9;
-                    border: 1px solid #6E4B32;
+                QWidget {
+                    background-color: #1E293B;
+                    color: #F1F5F9;
+                    border: none;
                     border-radius: 10px;
-                    padding: 12px;
-                    text-align: left;
-                    font-size: 12px;
-                    font-weight: bold;
                 }
-                QPushButton:hover {
-                    background-color: #5A3D2A;
-                    border: 1px solid #E95420;
+                QWidget:hover {
+                    background-color: #243B5E;
                 }
-                QPushButton:pressed {
-                    background-color: #2B211C;
-                    border: 1px solid #C7451A;
+                QLabel {
+                    background-color: transparent;
+                    border: none;
                 }
             """
 
         return """
-            QPushButton {
-                background-color: #FFF1EA;
-                color: #2B211C;
-                border: 1px solid #D8B7AA;
+            QWidget {
+                background-color: #FFFFFF;
+                color: #0F172A;
+                border: none;
                 border-radius: 10px;
-                padding: 12px;
-                text-align: left;
-                font-size: 12px;
-                font-weight: bold;
             }
-            QPushButton:hover {
-                background-color: #FDE7DC;
-                border: 1px solid #E95420;
+            QWidget:hover {
+                background-color: #E0F2FE;
             }
-            QPushButton:pressed {
-                background-color: #F8D8C8;
-                border: 1px solid #C7451A;
+            QLabel {
+                background-color: transparent;
+                border: none;
             }
         """
 
@@ -639,9 +627,9 @@ class DashboardView(QWidget):
         if hasattr(self, "subtitle_label"):
             self.subtitle_label.setStyleSheet(
                 (
-                    "color: #C6B3A5; font-size: 12px; margin-bottom: 20px;"
+                    "color: #94A3B8; font-size: 12px; margin-bottom: 20px;"
                     if is_dark
-                    else "color: #7D6757; font-size: 12px; margin-bottom: 20px;"
+                    else "color: #64748B; font-size: 12px; margin-bottom: 20px;"
                 )
             )
 
@@ -653,24 +641,49 @@ class DashboardView(QWidget):
         self, title: str, description: str, section_id: str
     ) -> QWidget:
         """Create una card cliccabile per la dashboard"""
-        card_btn = QPushButton(f"{title}\n{description}")
-        card_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        card_btn.setMinimumHeight(110)
+        container = QWidget()
+        container.setCursor(Qt.CursorShape.PointingHandCursor)
+        container.setMinimumHeight(110)
 
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(4, 6, 4, 6)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setSpacing(2)
+
+        icon_label = QLabel()
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         if callable(get_section_icon):
-            icon = get_section_icon(section_id, size=20)
+            icon = get_section_icon(section_id, size=28)
             if not icon.isNull():
-                card_btn.setIcon(icon)
-                card_btn.setIconSize(QSize(22, 22))
-        self.card_buttons.append(card_btn)
+                pixmap = icon.pixmap(QSize(28, 28))
+                icon_label.setPixmap(pixmap)
+        layout.addWidget(icon_label)
+
+        text_label = QLabel(title)
+        text_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        text_label.setWordWrap(True)
+        fnt = QFont()
+        fnt.setPointSize(10)
+        fnt.setBold(True)
+        text_label.setFont(fnt)
+        layout.addWidget(text_label)
+
+        desc_label = QLabel(description)
+        desc_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        desc_label.setWordWrap(True)
+        desc_fnt = QFont()
+        desc_fnt.setPointSize(8)
+        desc_label.setFont(desc_fnt)
+        layout.addWidget(desc_label)
 
         navigate_fn = self.on_navigate
         if callable(navigate_fn):
-            card_btn.clicked.connect(
-                lambda checked, sid=section_id, fn=navigate_fn: fn(sid)
+            container.mousePressEvent = (
+                lambda e, sid=section_id, fn=navigate_fn: fn(sid)
             )
 
-        return card_btn
+        self.card_buttons.append(container)
+        return container
 
     def refresh(self):
         """Refresh dashboard data"""
@@ -789,6 +802,16 @@ class VolleyballScoutApp(QMainWindow):
             action_dashboard.setIcon(get_section_icon("dashboard", size=18))
         action_dashboard.triggered.connect(lambda: self._show_section("dashboard"))
         view_menu.addAction(action_dashboard)
+
+        view_menu.addSeparator()
+
+        action_video = QAction("Video Analisi AI", self)
+        if callable(get_section_icon):
+            action_video.setIcon(get_section_icon("video_analisi", size=18))
+        action_video.triggered.connect(lambda: self._show_section("video_analisi"))
+        view_menu.addAction(action_video)
+
+        view_menu.addSeparator()
 
         action_teams = QAction("Squadre e Giocatori", self)
         if callable(get_section_icon):
@@ -1028,13 +1051,16 @@ class VolleyballScoutApp(QMainWindow):
 
         # 5. Statistics
         if StatsView:
-            self.stats_view = StatsView()
+            self.stats_view = StatsView(db_manager=self.db)
         else:
             self.stats_view = PlaceholderWidget("Statistics")
         self.content_stack.addWidget(self.stats_view)
 
     def _show_section(self, section_id: str):
         """Mostra una sezione specifica."""
+        if section_id == "video_analisi":
+            self._launch_video_analysis()
+            return
         section_map = {
             "dashboard": 0,
             "teams": 1,
@@ -1045,6 +1071,27 @@ class VolleyballScoutApp(QMainWindow):
 
         if section_id in section_map:
             self.content_stack.setCurrentIndex(section_map[section_id])
+
+    def _launch_video_analysis(self):
+        """Apre Video Analisi AI in una finestra separata."""
+        if hasattr(self, "_video_window") and self._video_window is not None:
+            try:
+                self._video_window.show()
+                self._video_window.raise_()
+                self._video_window.activateWindow()
+                return
+            except RuntimeError:
+                self._video_window = None
+
+        try:
+            from src.volley_analizer.ui.app import MainWindow as VideoMainWindow
+        except ImportError as e:
+            QMessageBox.critical(self, "Errore", f"Impossibile caricare Video Analisi:\n{e}")
+            return
+
+        self._video_window = VideoMainWindow()
+        self._video_window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
+        self._video_window.show()
 
     def _on_scout_ready(self, scout_payload: dict):
         """Quando la formazione è confermata, carica il contesto in Scouting Live e naviga."""

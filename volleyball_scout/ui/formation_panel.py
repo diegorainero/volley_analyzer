@@ -217,8 +217,8 @@ class PlayerButton(QPushButton):
                         font-weight: bold;
                         font-size: 13px;
                         background-color: #E9A06B;
-                        color: #2B211C;
-                        border: 2px solid #E95420;
+                        color: #0F172A;
+                        border: 2px solid #0EA5E9;
                         cursor: move;
                         {photo_css}
                     }}
@@ -234,9 +234,9 @@ class PlayerButton(QPushButton):
                         border-radius: 24px;
                         font-weight: bold;
                         font-size: 13px;
-                        background-color: #8A613F;
+                        background-color: #25466B;
                         color: white;
-                        border: 2px solid #6E4B32;
+                        border: 2px solid #3E5F8A;
                         cursor: move;
                         {photo_css}
                     }}
@@ -255,8 +255,8 @@ class PlayerButton(QPushButton):
                         font-weight: bold;
                         font-size: 13px;
                         background-color: #F4D29A;
-                        color: #2B211C;
-                        border: 2px solid #E95420;
+                        color: #0F172A;
+                        border: 2px solid #0EA5E9;
                         cursor: move;
                         {photo_css}
                     }}
@@ -274,7 +274,7 @@ class PlayerButton(QPushButton):
                         font-size: 13px;
                         background-color: #9C6F45;
                         color: white;
-                        border: 2px solid #8A613F;
+                        border: 2px solid #25466B;
                         cursor: move;
                         {photo_css}
                     }}
@@ -345,7 +345,7 @@ class FormationSlot(QFrame):
         font.setPointSize(14)
         font.setBold(True)
         self.label.setFont(font)
-        self.label.setStyleSheet("color: #2B211C;")
+        self.label.setStyleSheet("color: #0F172A;")
 
         layout.addWidget(self.label)
         self.setLayout(layout)
@@ -384,9 +384,9 @@ class FormationSlot(QFrame):
             self.setStyleSheet(
                 f"""
                 QFrame {{
-                    border: 2px solid #E95420;
+                    border: 2px solid #0EA5E9;
                     border-radius: 12px;
-                    background-color: #2B211C;
+                    background-color: #0F172A;
                     background-image: url(\"{photo_path}\");
                     background-position: center;
                     background-repeat: no-repeat;
@@ -394,11 +394,11 @@ class FormationSlot(QFrame):
                 """
             )
         else:
-            self.label.setStyleSheet("color: #2B211C;")
+            self.label.setStyleSheet("color: #0F172A;")
             self.setStyleSheet(
                 """
                 QFrame {
-                    border: 2px solid #E95420;
+                    border: 2px solid #0EA5E9;
                     border-radius: 12px;
                     background-color: #FDE8D7;
                 }
@@ -412,7 +412,7 @@ class FormationSlot(QFrame):
             self.setStyleSheet(
                 """
                 QFrame {
-                    border: 2px solid #E95420;
+                    border: 2px solid #0EA5E9;
                     border-radius: 12px;
                     background-color: #FBD8C4;
                 }
@@ -560,7 +560,7 @@ class LiberoSlot(QFrame):
         font.setPointSize(12)
         font.setBold(True)
         self.label.setFont(font)
-        self.label.setStyleSheet("color: #2B211C;")
+        self.label.setStyleSheet("color: #0F172A;")
 
         layout.addWidget(self.label)
         self.setLayout(layout)
@@ -603,8 +603,8 @@ class LiberoSlot(QFrame):
             self.setStyleSheet(
                 f"""
                 QFrame {{
-                    background-color: #2B211C;
-                    border: 2px solid #E95420;
+                    background-color: #0F172A;
+                    border: 2px solid #0EA5E9;
                     border-radius: 10px;
                     background-image: url(\"{photo_path}\");
                     background-position: center;
@@ -613,12 +613,12 @@ class LiberoSlot(QFrame):
             """
             )
         else:
-            self.label.setStyleSheet("color: #2B211C;")
+            self.label.setStyleSheet("color: #0F172A;")
             self.setStyleSheet(
                 """
                 QFrame {
                     background-color: #FBDCCB;
-                    border: 2px solid #E95420;
+                    border: 2px solid #0EA5E9;
                     border-radius: 10px;
                 }
             """
@@ -632,7 +632,7 @@ class LiberoSlot(QFrame):
                 """
                 QFrame {
                     background-color: #FFE8D9;
-                    border: 2px solid #E95420;
+                    border: 2px solid #0EA5E9;
                     border-radius: 10px;
                 }
             """
@@ -769,7 +769,7 @@ class TeamFormationWidget(QWidget):
         formation_frame = QFrame()
         formation_frame.setStyleSheet("""
             QFrame {
-                border: 3px solid #6E4B32;
+                border: 3px solid #3E5F8A;
                 border-radius: 12px;
                 background-color: #FDF3ED;
             }
@@ -787,9 +787,9 @@ class TeamFormationWidget(QWidget):
         elenco_frame = QFrame()
         elenco_frame.setStyleSheet("""
             QFrame {
-                border: 1px solid #6E4B32;
+                border: 1px solid #3E5F8A;
                 border-radius: 8px;
-                background-color: #2B211C;
+                background-color: #0F172A;
             }
         """)
         elenco_layout = QVBoxLayout()
@@ -800,7 +800,7 @@ class TeamFormationWidget(QWidget):
         elenco_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         elenco_title.setStyleSheet(
             """
-            background-color: #E95420;
+            background-color: #0EA5E9;
             color: white;
             font-weight: bold;
             border-radius: 6px;
@@ -858,7 +858,7 @@ class TeamFormationWidget(QWidget):
             position_container = QFrame()
             position_container.setStyleSheet("""
                 QFrame {
-                    border: 2px solid #8A613F;
+                    border: 2px solid #25466B;
                     border-radius: 8px;
                     background-color: #FFF7F0;
                 }
@@ -890,13 +890,13 @@ class TeamFormationWidget(QWidget):
         libero_group = QGroupBox("Liberi")
         libero_group.setStyleSheet("""
             QGroupBox {
-                border: 2px solid #E95420;
+                border: 2px solid #0EA5E9;
                 border-radius: 10px;
                 margin-top: 8px;
                 padding-top: 10px;
-                background-color: #2B211C;
+                background-color: #0F172A;
                 font-weight: bold;
-                color: #F6EFE9;
+                color: #F1F5F9;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
@@ -904,8 +904,8 @@ class TeamFormationWidget(QWidget):
                 padding: 0 6px;
                 font-weight: bold;
                 font-size: 10px;
-                color: #E95420;
-                background-color: #2B211C;
+                color: #0EA5E9;
+                background-color: #0F172A;
             }
         """)
         libero_layout = QHBoxLayout()
@@ -919,7 +919,7 @@ class TeamFormationWidget(QWidget):
 
         libero_slots_label = QLabel("Posizioni")
         libero_slots_label.setFont(QFont("Arial", 8, QFont.Weight.Bold))
-        libero_slots_label.setStyleSheet("color: #F6EFE9;")
+        libero_slots_label.setStyleSheet("color: #F1F5F9;")
         libero_slots_container.addWidget(libero_slots_label)
 
         libero_slots_grid = QGridLayout()
@@ -940,7 +940,7 @@ class TeamFormationWidget(QWidget):
         separator_v = QFrame()
         separator_v.setStyleSheet("""
             QFrame {
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 border: none;
             }
         """)
@@ -954,7 +954,7 @@ class TeamFormationWidget(QWidget):
 
         liberi_disp_label = QLabel("Disponibili")
         liberi_disp_label.setFont(QFont("Arial", 8, QFont.Weight.Bold))
-        liberi_disp_label.setStyleSheet("color: #F6EFE9;")
+        liberi_disp_label.setStyleSheet("color: #F1F5F9;")
         liberi_disponibili_container.addWidget(liberi_disp_label)
 
         # Grid dei giocatori liberi disponibili (in orizzontale)
@@ -1214,7 +1214,7 @@ class FormationPanel(QWidget):
             btn_reset_a.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #6E4B32;
+                    background-color: #3E5F8A;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
@@ -1223,7 +1223,7 @@ class FormationPanel(QWidget):
                     font-size: 10px;
                 }
                 QPushButton:hover {
-                    background-color: #8A613F;
+                    background-color: #25466B;
                 }
                 QPushButton:pressed {
                     background-color: #5A3D2A;
@@ -1243,7 +1243,7 @@ class FormationPanel(QWidget):
             btn_rotate_a.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #E95420;
+                    background-color: #0EA5E9;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
@@ -1272,19 +1272,19 @@ class FormationPanel(QWidget):
             btn_elenco_a.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #8A613F;
+                    background-color: #25466B;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
                     border-radius: 5px;
-                    border: 1px solid #6E4B32;
+                    border: 1px solid #3E5F8A;
                     font-size: 10px;
                 }
                 QPushButton:hover {
-                    background-color: #A5784D;
+                    background-color: #2F5680;
                 }
                 QPushButton:pressed {
-                    background-color: #6E4B32;
+                    background-color: #3E5F8A;
                 }
             """
             )
@@ -1317,7 +1317,7 @@ class FormationPanel(QWidget):
         btn_switch.setStyleSheet(
             """
             QPushButton {
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
                 font-weight: bold;
                 border-radius: 25px;
@@ -1422,7 +1422,7 @@ class FormationPanel(QWidget):
             btn_reset_b.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #6E4B32;
+                    background-color: #3E5F8A;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
@@ -1431,7 +1431,7 @@ class FormationPanel(QWidget):
                     font-size: 10px;
                 }
                 QPushButton:hover {
-                    background-color: #8A613F;
+                    background-color: #25466B;
                 }
                 QPushButton:pressed {
                     background-color: #5A3D2A;
@@ -1451,7 +1451,7 @@ class FormationPanel(QWidget):
             btn_rotate_b.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #E95420;
+                    background-color: #0EA5E9;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
@@ -1480,19 +1480,19 @@ class FormationPanel(QWidget):
             btn_elenco_b.setStyleSheet(
                 """
                 QPushButton {
-                    background-color: #8A613F;
+                    background-color: #25466B;
                     color: white;
                     font-weight: bold;
                     padding: 6px 8px;
                     border-radius: 5px;
-                    border: 1px solid #6E4B32;
+                    border: 1px solid #3E5F8A;
                     font-size: 10px;
                 }
                 QPushButton:hover {
-                    background-color: #A5784D;
+                    background-color: #2F5680;
                 }
                 QPushButton:pressed {
-                    background-color: #6E4B32;
+                    background-color: #3E5F8A;
                 }
             """
             )
@@ -1520,7 +1520,7 @@ class FormationPanel(QWidget):
         btn_back.setStyleSheet(
             """
             QPushButton {
-                background-color: #6E4B32;
+                background-color: #3E5F8A;
                 color: white;
                 font-weight: bold;
                 padding: 10px 20px;
@@ -1528,7 +1528,7 @@ class FormationPanel(QWidget):
                 border: 1px solid #5A3D2A;
             }
             QPushButton:hover {
-                background-color: #8A613F;
+                background-color: #25466B;
             }
             QPushButton:pressed {
                 background-color: #5A3D2A;
@@ -1551,7 +1551,7 @@ class FormationPanel(QWidget):
         btn_confirm.setStyleSheet(
             """
             QPushButton {
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
                 font-weight: bold;
                 padding: 10px 20px;

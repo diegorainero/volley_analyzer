@@ -45,14 +45,14 @@ class ScorePanel(QWidget):
         # Score
         f = QFont("Segoe UI", 28, QFont.Weight.Bold)
         p.setFont(f)
-        p.setPen(QColor("#F6EFE9"))
+        p.setPen(QColor("#F1F5F9"))
         p.drawText(r.adjusted(0, -6, 0, 0),
                    Qt.AlignmentFlag.AlignCenter, str(self._score))
 
         # Label
         f2 = QFont("Segoe UI", 7, QFont.Weight.Bold)
         p.setFont(f2)
-        p.setPen(QColor("#9D8878"))
+        p.setPen(QColor("#94A3B8"))
         p.drawText(r.adjusted(0, 38, 0, 0),
                    Qt.AlignmentFlag.AlignCenter, self._label)
 
@@ -63,8 +63,8 @@ class ScoreButton(QPushButton):
         self.setFixedSize(24, 24)
         self.setStyleSheet("""
             QPushButton {
-                background-color: #3A2D27;
-                color: #F6EFE9;
+                background-color: #1E293B;
+                color: #F1F5F9;
                 border: 1px solid #5A4A3E;
                 border-radius: 4px;
                 font-weight: bold;
@@ -75,7 +75,7 @@ class ScoreButton(QPushButton):
                 border-color: #1D6CFF;
             }
             QPushButton:pressed {
-                background-color: #2B211C;
+                background-color: #0F172A;
             }
         """)
 
@@ -109,7 +109,7 @@ class ModernHeader(QFrame):
 
         self.home_name = QLabel("Casa")
         self.home_name.setFont(_make_font(11, True))
-        self.home_name.setStyleSheet("color: #F6EFE9;")
+        self.home_name.setStyleSheet("color: #F1F5F9;")
         home_layout.addWidget(self.home_name)
 
         home_score_row = QHBoxLayout()
@@ -144,7 +144,7 @@ class ModernHeader(QFrame):
         self.match_info = QLabel("Partita #?")
         self.match_info.setFont(_make_font(8))
         self.match_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.match_info.setStyleSheet("color: #9D8878;")
+        self.match_info.setStyleSheet("color: #94A3B8;")
         center_layout.addWidget(self.match_info)
 
         self.timer_label = QLabel("00:00")
@@ -162,7 +162,7 @@ class ModernHeader(QFrame):
 
         self.away_name = QLabel("Trasferta")
         self.away_name.setFont(_make_font(11, True))
-        self.away_name.setStyleSheet("color: #F6EFE9;")
+        self.away_name.setStyleSheet("color: #F1F5F9;")
         self.away_name.setAlignment(Qt.AlignmentFlag.AlignRight)
         away_layout.addWidget(self.away_name)
 
@@ -193,7 +193,7 @@ class ModernHeader(QFrame):
         self.rotation_label = QLabel("Rot. 1")
         self.rotation_label.setFont(_make_font(8))
         self.rotation_label.setStyleSheet(
-            "color: #D9CFC5; background-color: #3A2D27;"
+            "color: #94A3B8; background-color: #1E293B;"
             "border: 1px solid #5A4A3E; border-radius: 4px; padding: 2px 8px;"
         )
         info_layout.addWidget(self.rotation_label)
@@ -201,7 +201,7 @@ class ModernHeader(QFrame):
         self.timeout_label = QLabel("TO: 0/2")
         self.timeout_label.setFont(_make_font(8))
         self.timeout_label.setStyleSheet(
-            "color: #F97316; background-color: #3A2D27;"
+            "color: #F97316; background-color: #1E293B;"
             "border: 1px solid #5A4A3E; border-radius: 4px; padding: 2px 8px;"
         )
         info_layout.addWidget(self.timeout_label)

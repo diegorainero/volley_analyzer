@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import os
-import sys
-
 import subprocess
+import sys
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 VENV_PYTHON = PROJECT_ROOT / "venv" / "bin" / "python"
 
@@ -41,39 +40,15 @@ except Exception as exc:
     )
     raise SystemExit(message) from exc
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
-
-
-def choose_mode():
-    app = QApplication(sys.argv)
-    msg = QMessageBox()
-    msg.setWindowTitle("Scegli modalità")
-    msg.setText("Vuoi avviare Video Analisi o Volleyball Scout?")
-    video_btn = msg.addButton("Video Analisi", QMessageBox.ButtonRole.AcceptRole)
-    scout_btn = msg.addButton("Volleyball Scout", QMessageBox.ButtonRole.AcceptRole)
-    msg.exec()
-    if msg.clickedButton() == video_btn:
-        return "video"
-    elif msg.clickedButton() == scout_btn:
-        return "scout"
-    return None
-
-
 if __name__ == "__main__":
-    scelta = choose_mode()
-    if scelta == "video":
-        from src.volley_analizer.ui.app import run
+    # Launch Volleyball Scout directly
+    try:
+        from volleyball_scout.ui.app_dark import main as scout_main
 
-        raise SystemExit(run())
-    elif scelta == "scout":
-        # Launch integrated Volleyball Scout UI
-        try:
-            from volleyball_scout.ui.app_dark import main as scout_main
-
-            raise SystemExit(scout_main() or 0)
-        except ImportError as e:
-            print(f"❌ Errore import Scout UI: {e}")
-            print("   Fallback a main.py...")
-            raise SystemExit(
-                subprocess.call([sys.executable, "-m", "volleyball_scout.main"])
-            )
+        raise SystemExit(scout_main() or 0)
+    except ImportError as e:
+        print(f"❌ Errore import Scout UI: {e}")
+        print("   Fallback a main.py...")
+        raise SystemExit(
+            subprocess.call([sys.executable, "-m", "volleyball_scout.main"])
+        )

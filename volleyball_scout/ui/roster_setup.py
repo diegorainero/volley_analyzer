@@ -306,7 +306,7 @@ class RosterSetupWidget(QWidget):
         self.list_available_players.setIconSize(QSize(18, 18))
         self.list_available_players.setStyleSheet("""
             QListWidget {
-                border: 1px solid #B79C8A;
+                border: 1px solid #334155;
                 border-radius: 8px;
             }
             QListWidget::item {
@@ -314,7 +314,7 @@ class RosterSetupWidget(QWidget):
                 padding-bottom: 5px;
             }
             QListWidget::item:selected {
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
             }
         """)
@@ -344,7 +344,7 @@ class RosterSetupWidget(QWidget):
         )
         self.label_roster_counter.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label_roster_counter.setStyleSheet(
-            "font-size: 12px; font-weight: bold; color: #8A613F;"
+            "font-size: 12px; font-weight: bold; color: #25466B;"
         )
         layout.addWidget(self.label_roster_counter)
         layout.addSpacing(8)
@@ -362,15 +362,15 @@ class RosterSetupWidget(QWidget):
                 border-radius: 6px;
                 font-weight: bold;
                 font-size: 12px;
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
-                border: 2px solid #C7451A;
+                border: none;
             }
             QPushButton:hover {
-                background-color: #F06B3C;
+                background-color: #38BDF8;
             }
             QPushButton:pressed {
-                background-color: #C7451A;
+                background-color: #0284C7;
             }
         """
         )
@@ -389,15 +389,15 @@ class RosterSetupWidget(QWidget):
                 border-radius: 6px;
                 font-weight: bold;
                 font-size: 12px;
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
-                border: 2px solid #C7451A;
+                border: none;
             }
             QPushButton:hover {
-                background-color: #F06B3C;
+                background-color: #38BDF8;
             }
             QPushButton:pressed {
-                background-color: #C7451A;
+                background-color: #0284C7;
             }
         """
         )
@@ -418,15 +418,15 @@ class RosterSetupWidget(QWidget):
                 border-radius: 6px;
                 font-weight: bold;
                 font-size: 12px;
-                background-color: #8A613F;
+                background-color: #25466B;
                 color: white;
-                border: 2px solid #6E4B32;
+                border: none;
             }
             QPushButton:hover {
-                background-color: #A5784D;
+                background-color: #2F5680;
             }
             QPushButton:pressed {
-                background-color: #6E4B32;
+                background-color: #3E5F8A;
             }
         """
         )
@@ -455,15 +455,15 @@ class RosterSetupWidget(QWidget):
         self.table_roster.setStyleSheet(
             """
             QTableWidget {
-                border: 1px solid #B79C8A;
+                border: 1px solid #334155;
                 border-radius: 8px;
             }
             QTableWidget::item:selected {
-                background-color: #E95420;
+                background-color: #0EA5E9;
                 color: white;
             }
             QHeaderView::section {
-                border: 1px solid #B79C8A;
+                border: 1px solid #334155;
                 padding: 4px;
             }
             """
@@ -500,7 +500,7 @@ class RosterSetupWidget(QWidget):
             """
             QListWidget {
                 font-size: 11px;
-                border: 1px solid #B79C8A;
+                border: 1px solid #334155;
                 border-radius: 8px;
             }
             """
@@ -838,7 +838,7 @@ class RosterSetupWidget(QWidget):
         payload = self._build_scout_resume_payload(
             int(match_id),
             set_number,
-            editing_completed_match=True,
+            editing_completed_match=False,
         )
         if payload:
             self.scout_resume_requested.emit(payload)
@@ -1101,11 +1101,11 @@ class RosterSetupWidget(QWidget):
 
     def _muted_text_color(self) -> QColor:
         # Colore testo attenuato per il tema.
-        return QColor("#9D8878") if self._is_dark_theme() else QColor("#7D6757")
+        return QColor("#94A3B8") if self._is_dark_theme() else QColor("#64748B")
 
     def _base_text_color(self) -> QColor:
         # Colore testo base per il tema.
-        return QColor("#F6EFE9") if self._is_dark_theme() else QColor("#2B211C")
+        return QColor("#F1F5F9") if self._is_dark_theme() else QColor("#0F172A")
 
     def _update_roster_counter(self):
         """Aggiorna il contatore giocatori caricati per la squadra corrente."""
@@ -1115,15 +1115,15 @@ class RosterSetupWidget(QWidget):
         self.label_roster_counter.setText(f"Giocatori caricati: {count}/{max_count}")
         if count > max_count:
             self.label_roster_counter.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #C7451A;"
+                "font-size: 12px; font-weight: bold; color: #0284C7;"
             )
         elif count == max_count:
             self.label_roster_counter.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #E95420;"
+                "font-size: 12px; font-weight: bold; color: #0EA5E9;"
             )
         else:
             self.label_roster_counter.setStyleSheet(
-                "font-size: 12px; font-weight: bold; color: #8A613F;"
+                "font-size: 12px; font-weight: bold; color: #25466B;"
             )
 
     def _normalize_captains_for_current_team(self, captain_player_id: int | None):
@@ -1181,9 +1181,9 @@ class RosterSetupWidget(QWidget):
         for event in events:
             item = QListWidgetItem(event["text"])
             if event.get("action") == "added":
-                item.setForeground(QColor("#E95420"))
+                item.setForeground(QColor("#0EA5E9"))
             elif event.get("action") == "removed":
-                item.setForeground(QColor("#C7451A"))
+                item.setForeground(QColor("#0284C7"))
             else:
                 item.setForeground(self._base_text_color())
             self.list_roster_events.addItem(item)
@@ -1446,7 +1446,7 @@ class RosterSetupWidget(QWidget):
                 )
                 btn_delete.setMaximumWidth(98)
                 btn_delete.setStyleSheet(
-                    "background-color: #8A613F; color: white; border: 1px solid #6E4B32; border-radius: 5px;"
+                    "background-color: #25466B; color: white; border: none; border-radius: 5px;"
                 )
                 btn_delete.clicked.connect(
                     lambda checked, pid=player_id: self._remove_player_from_roster(pid)

@@ -57,7 +57,7 @@ class SidebarButton(QToolButton):
         if is_down:
             bg = QColor("#1D6CFF")
         elif self._hovered:
-            bg = QColor("#3A2D27")
+            bg = QColor("#1E293B")
         else:
             bg = QColor("transparent")
 
@@ -87,7 +87,7 @@ class SidebarButton(QToolButton):
         if is_down:
             p.setPen(QColor("#1D6CFF"))
         else:
-            p.setPen(QColor("#F6EFE9"))
+            p.setPen(QColor("#F1F5F9"))
         p.drawText(QRect(cx - radius, cy - radius, radius * 2, radius * 2),
                    Qt.AlignmentFlag.AlignCenter, self._icon_text)
 
@@ -97,7 +97,7 @@ class SidebarButton(QToolButton):
         if is_down:
             p.setPen(QColor("#FFFFFF"))
         elif self._hovered:
-            p.setPen(QColor("#F6EFE9"))
+            p.setPen(QColor("#F1F5F9"))
         else:
             p.setPen(QColor("#B8A898"))
         p.drawText(QRect(0, cy + radius + 4, r.width(), 18),
@@ -128,7 +128,7 @@ class SidebarToolbar(QWidget):
         self.setFixedWidth(60)
         self.setStyleSheet("""
             SidebarToolbar {
-                background-color: #2B211C;
+                background-color: #0F172A;
                 border-right: 1px solid #4A382E;
             }
         """)

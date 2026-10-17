@@ -63,13 +63,13 @@ class CommandBar(QFrame):
         self.status_db = StatusIndicator("DB", "#22C55E")
         status_layout.addWidget(self.status_db)
         db_label = QLabel("DB")
-        db_label.setStyleSheet("color: #9D8878; font-size: 9px; font-weight: bold;")
+        db_label.setStyleSheet("color: #94A3B8; font-size: 9px; font-weight: bold;")
         status_layout.addWidget(db_label)
 
         self.status_video = StatusIndicator("VID", "#F97316")
         status_layout.addWidget(self.status_video)
         vid_label = QLabel("Video")
-        vid_label.setStyleSheet("color: #9D8878; font-size: 9px; font-weight: bold;")
+        vid_label.setStyleSheet("color: #94A3B8; font-size: 9px; font-weight: bold;")
         status_layout.addWidget(vid_label)
 
         layout.addLayout(status_layout)
@@ -88,9 +88,9 @@ class CommandBar(QFrame):
         self.code_input.setFixedHeight(28)
         self.code_input.setStyleSheet("""
             QLineEdit {
-                background-color: #3A2D27;
-                color: #F6EFE9;
-                border: 1px solid #6E4B32;
+                background-color: #1E293B;
+                color: #F1F5F9;
+                border: 1px solid #3E5F8A;
                 border-radius: 4px;
                 padding: 2px 8px;
                 font-family: 'Courier New', monospace;
@@ -138,7 +138,7 @@ class CommandBar(QFrame):
 
         # Status message
         self.status_label = QLabel("Pronto")
-        self.status_label.setStyleSheet("color: #9D8878; font-size: 10px;")
+        self.status_label.setStyleSheet("color: #94A3B8; font-size: 10px;")
         layout.addWidget(self.status_label)
 
     def _make_action_btn(self, text: str) -> QPushButton:
@@ -146,8 +146,8 @@ class CommandBar(QFrame):
         btn.setFixedSize(50, 28)
         btn.setStyleSheet("""
             QPushButton {
-                background-color: #3A2D27;
-                color: #D9CFC5;
+                background-color: #1E293B;
+                color: #94A3B8;
                 border: 1px solid #5A4A3E;
                 border-radius: 4px;
                 font-size: 9px;
@@ -155,10 +155,10 @@ class CommandBar(QFrame):
             }
             QPushButton:hover {
                 background-color: #4A3A30;
-                color: #F6EFE9;
+                color: #F1F5F9;
             }
             QPushButton:pressed {
-                background-color: #2B211C;
+                background-color: #0F172A;
             }
         """)
         btn.clicked.connect(lambda: self.action_requested.emit(text.lower()))
@@ -170,7 +170,7 @@ class CommandBar(QFrame):
             self.code_submitted.emit(code)
             self.code_input.clear()
 
-    def set_status(self, text: str, color: str = "#9D8878"):
+    def set_status(self, text: str, color: str = "#94A3B8"):
         self.status_label.setText(text)
         self.status_label.setStyleSheet(f"color: {color}; font-size: 10px;")
 

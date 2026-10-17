@@ -186,11 +186,6 @@ class DataVolleyImporter:
                         if "-" in score_part:
                             h, a = score_part.split("-", 1)
                             final_score = [int(h.strip()), int(a.strip())]
-                        else:
-                            if final_score is not None:
-                                final_score[1] = int(score_part)
-                            else:
-                                final_score = [0, int(score_part)]
                     except (ValueError, IndexError):
                         continue
                 if final_score:

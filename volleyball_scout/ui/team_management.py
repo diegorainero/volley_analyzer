@@ -357,7 +357,7 @@ class TeamManagementWidget(QWidget):
                 )
                 painter.drawPixmap(1, 1, scaled)
                 painter.setClipping(False)
-                painter.setPen(QPen(QColor("#E95420"), 2))
+                painter.setPen(QPen(QColor("#0EA5E9"), 2))
                 painter.drawEllipse(1, 1, size - 2, size - 2)
                 painter.end()
 

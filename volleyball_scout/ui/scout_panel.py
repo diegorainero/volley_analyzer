@@ -48,6 +48,7 @@ from .court_widgets import ServeTrajectoryOverlay
 from .painted_court import PaintedCourt
 from .formation_widget import FormationWidget
 from .formation_editor import FormationCourtWidget
+from . import theme
 from .datavolley_codes import (
     parse_datavolley_code,
     resolve_point_team_from_evaluation,
@@ -224,19 +225,19 @@ class ReceptionCourtEditor(QWidget):
         outer = self._outer_rect()
         half = self._team_half_rect()
 
-        painter.setPen(QPen(QColor("#8BAFE7"), 1))
-        painter.setBrush(QColor("#5D8CD8"))
+        painter.setPen(QPen(QColor(theme.BORDER), 1))
+        painter.setBrush(QColor(theme.BG_PANEL))
         painter.drawRoundedRect(outer, 8, 8)
 
-        painter.setPen(QPen(QColor("#0F172A"), 4))
+        painter.setPen(QPen(QColor(theme.NET_COLOR), 4))
         net_x = outer.left() + outer.width() / 2.0
         painter.drawLine(int(net_x), int(outer.top()), int(net_x), int(outer.bottom()))
 
-        painter.setPen(QPen(QColor("#F2D2A8"), 1))
-        painter.setBrush(QColor("#E8A85F"))
+        painter.setPen(QPen(QColor(theme.HOME_BORDER), 1))
+        painter.setBrush(QColor(theme.COURT_SURFACE_DARK))
         painter.drawRect(half)
 
-        painter.setPen(QPen(QColor("#F6C98F"), 1, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(QColor(theme.COURT_ZONE_LABEL), 1, Qt.PenStyle.DashLine))
         for i in (1, 2):
             y = half.top() + (half.height() / 3.0) * i
             painter.drawLine(int(half.left()), int(y), int(half.right()), int(y))
@@ -252,7 +253,7 @@ class ReceptionCourtEditor(QWidget):
 
             radius = int(self.MARKER_RADIUS)
             is_selected = self.selected_player == number
-            color = QColor("#FACC15") if is_selected else QColor("#E5E7EB")
+            color = QColor("#FACC15") if is_selected else QColor("#F8FAFC")
             painter.setBrush(color)
             painter.drawEllipse(
                 int(cx - radius), int(cy - radius), radius * 2, radius * 2
@@ -554,7 +555,7 @@ class ScoutPanel(QWidget):
         title_font.setBold(True)
         title.setFont(title_font)
         title.setStyleSheet(
-            "border: 1px solid #B79C8A; border-radius: 8px; padding: 4px;"
+            f"border: none; border-radius: 8px; padding: 4px;"
         )
         layout.addWidget(title)
 
@@ -574,8 +575,8 @@ class ScoutPanel(QWidget):
         self.video_resume_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.video_resume_badge.setVisible(False)
         self.video_resume_badge.setStyleSheet(
-            "font-size: 10px; font-weight: bold; color: #FFF7ED;"
-            "background-color: #9A3412; border: 1px solid #C2410C;"
+            "font-size: 10px; font-weight: bold; color: #FEF3C7;"
+            "background-color: #78350F; border: none;"
             "border-radius: 8px; padding: 3px 8px;"
         )
         layout.addWidget(self.video_resume_badge)
@@ -588,7 +589,7 @@ class ScoutPanel(QWidget):
         self.match_mode_badge.setVisible(False)
         self.match_mode_badge.setStyleSheet(
             "font-size: 10px; font-weight: bold; color: #ECFDF5;"
-            "background-color: #065F46; border: 1px solid #047857;"
+            "background-color: #065F46; border: none;"
             "border-radius: 8px; padding: 3px 8px;"
         )
         match_mode_row.addWidget(self.match_mode_badge)
@@ -596,8 +597,8 @@ class ScoutPanel(QWidget):
         self.btn_edit_match = QPushButton("Modifica")
         self.btn_edit_match.setVisible(False)
         self.btn_edit_match.setStyleSheet(
-            "font-size: 10px; font-weight: bold; color: #FCD34D;"
-            "background-color: #1E3A5F; border: 1px solid #3B82F6;"
+            f"font-size: 10px; font-weight: bold; color: {theme.ACCENT_TEXT};"
+            f"background-color: {theme.ACCENT_DEEP}; border: none;"
             "border-radius: 8px; padding: 3px 8px;"
         )
         self.btn_edit_match.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -611,7 +612,7 @@ class ScoutPanel(QWidget):
         self.timer_label = QLabel("00:00")
         self.timer_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.timer_label.setStyleSheet(
-            "font-size: 20px; font-weight: bold; border: 1px solid #B79C8A; border-radius: 6px; padding: 4px 10px;"
+            f"font-size: 20px; font-weight: bold; border: none; border-radius: 6px; padding: 4px 10px;"
         )
 
         self.btn_timer_toggle = QPushButton("Avvia timer")
@@ -645,7 +646,7 @@ class ScoutPanel(QWidget):
         self.home_score = QLabel("0")
         self.home_score.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.home_score.setStyleSheet(
-            "font-size: 18px; font-weight: bold; border: 1px solid #B79C8A; border-radius: 6px; padding: 4px 10px;"
+            f"font-size: 18px; font-weight: bold; border: none; border-radius: 6px; padding: 4px 10px;"
         )
 
         self.btn_prev_set = QPushButton("<")
@@ -665,7 +666,7 @@ class ScoutPanel(QWidget):
         self.away_score = QLabel("0")
         self.away_score.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.away_score.setStyleSheet(
-            "font-size: 18px; font-weight: bold; border: 1px solid #B79C8A; border-radius: 6px; padding: 4px 10px;"
+            f"font-size: 18px; font-weight: bold; border: none; border-radius: 6px; padding: 4px 10px;"
         )
 
         scoreboard_layout.addStretch()
@@ -773,7 +774,7 @@ class ScoutPanel(QWidget):
             "Imposta la battuta iniziale a inizio set. Poi servizio/rotazioni vengono gestiti automaticamente."
         )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setStyleSheet("font-size: 9px; color: #D9CFC5;")
+        hint.setStyleSheet(f"font-size: 9px; color: {theme.TEXT_MUTED};")
         layout.addWidget(hint)
 
         initial_service_row = QHBoxLayout()
@@ -793,7 +794,7 @@ class ScoutPanel(QWidget):
         initial_service_row.addWidget(self.btn_initial_service_away)
 
         self.initial_service_status = QLabel("Seleziona chi batte ad inizio set")
-        self.initial_service_status.setStyleSheet("font-size: 10px; color: #EBD8C5;")
+        self.initial_service_status.setStyleSheet(f"font-size: 10px; color: {theme.TEXT_SOFT};")
         initial_service_row.addWidget(self.initial_service_status, 1)
         layout.addLayout(initial_service_row)
 
@@ -815,18 +816,18 @@ class ScoutPanel(QWidget):
         self.home_team_label.setFlat(True)
         self.home_team_label.setEnabled(False)
         self.home_team_label.setStyleSheet(
-            "font-size: 13px; font-weight: bold; color: #F6EFE9;"
-            "border: 1px solid #6B7280; border-radius: 8px; padding: 6px 4px;"
-            "background-color: #374151;"
+            f"font-size: 13px; font-weight: bold; color: {theme.TEXT};"
+            f"border: none; border-radius: 8px; padding: 6px 4px;"
+            f"background-color: {theme.HOME_BG};"
         )
 
         self.away_team_label = QPushButton("OSPITI")
         self.away_team_label.setFlat(True)
         self.away_team_label.setEnabled(False)
         self.away_team_label.setStyleSheet(
-            "font-size: 13px; font-weight: bold; color: #F6EFE9;"
-            "border: 1px solid #6B7280; border-radius: 8px; padding: 6px 4px;"
-            "background-color: #374151;"
+            f"font-size: 13px; font-weight: bold; color: {theme.TEXT};"
+            f"border: none; border-radius: 8px; padding: 6px 4px;"
+            f"background-color: {theme.AWAY_BG};"
         )
 
         team_names_row.addWidget(self.home_team_label, 1)
@@ -870,7 +871,7 @@ class ScoutPanel(QWidget):
         # Riga di rete (linea bianca sottile)
         net_line = QFrame()
         net_line.setFixedWidth(2)
-        net_line.setStyleSheet("background-color: #FFFFFF;")
+        net_line.setStyleSheet(f"background-color: {theme.NET_COLOR};")
         courts_container.layout().addWidget(net_line)
         # Piccola ombreggiatura per effetto rete
         net_shadow = QFrame()
@@ -936,16 +937,14 @@ class ScoutPanel(QWidget):
         self._reception_eval_buttons = []
         self._eval_label = QLabel("  R:")
         self._eval_label.setVisible(False)
-        self._eval_label.setStyleSheet("font-weight: bold; color: #E5E7EB;")
+        self._eval_label.setStyleSheet(f"font-weight: bold; color: {theme.TEXT};")
         reception_row.addWidget(self._eval_label)
         for eval_code in ["#", "+", "!", "/", "-", "="]:
             btn = QPushButton(eval_code)
             btn.setFixedSize(34, 34)
             btn.setVisible(False)
-            btn.setStyleSheet(
-                "font-weight: bold; font-size: 14px; background-color: #4B5563;"
-                "color: #F6EFE9; border: 1px solid #6B7280; border-radius: 17px;"
-            )
+            btn.setStyleSheet(theme.eval_button_qss(eval_code))
+            btn.setToolTip(self.EVAL_LABELS.get(eval_code, ""))
             btn.clicked.connect(lambda checked, e=eval_code: self._on_reception_eval_clicked(e))
             reception_row.addWidget(btn)
             self._reception_eval_buttons.append(btn)
@@ -953,16 +952,14 @@ class ScoutPanel(QWidget):
         self._attack_eval_buttons = []
         self._attack_eval_label = QLabel("  Attacco:")
         self._attack_eval_label.setVisible(False)
-        self._attack_eval_label.setStyleSheet("font-weight: bold; color: #E5E7EB;")
+        self._attack_eval_label.setStyleSheet(f"font-weight: bold; color: {theme.TEXT};")
         reception_row.addWidget(self._attack_eval_label)
         for eval_code in ["#", "+", "!", "/", "-", "="]:
             btn = QPushButton(eval_code)
             btn.setFixedSize(34, 34)
             btn.setVisible(False)
-            btn.setStyleSheet(
-                "font-weight: bold; font-size: 14px; background-color: #D97706;"
-                "color: #FFF; border: 1px solid #F59E0B; border-radius: 17px;"
-            )
+            btn.setStyleSheet(theme.eval_button_qss(eval_code))
+            btn.setToolTip(self.EVAL_LABELS.get(eval_code, ""))
             btn.clicked.connect(lambda checked, e=eval_code: self._on_attack_eval_clicked(e))
             reception_row.addWidget(btn)
             self._attack_eval_buttons.append(btn)
@@ -970,15 +967,15 @@ class ScoutPanel(QWidget):
         self._serve_zone_buttons = []
         self._serve_zone_label = QLabel("  Zona battuta:")
         self._serve_zone_label.setVisible(False)
-        self._serve_zone_label.setStyleSheet("font-weight: bold; color: #FCD34D;")
+        self._serve_zone_label.setStyleSheet(f"font-weight: bold; color: {theme.ACCENT};")
         reception_row.addWidget(self._serve_zone_label)
         for z in ("1", "5", "6"):
             btn = QPushButton(f"Z{z}")
             btn.setFixedSize(42, 34)
             btn.setVisible(False)
             btn.setStyleSheet(
-                "font-weight: bold; font-size: 13px; background-color: #1E3A5F;"
-                "color: #FCD34D; border: 1px solid #3B82F6; border-radius: 6px;"
+                f"font-weight: bold; font-size: 13px; background-color: {theme.ACCENT_DEEP};"
+                f"color: {theme.ACCENT_TEXT}; border: none; border-radius: 6px;"
             )
             btn.clicked.connect(lambda checked, zone=z: self._on_serve_zone_selected(zone))
             reception_row.addWidget(btn)
@@ -991,8 +988,8 @@ class ScoutPanel(QWidget):
         self.trajectory_desc_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.trajectory_desc_label.setVisible(False)
         self.trajectory_desc_label.setStyleSheet(
-            "font-size: 12px; font-weight: bold; color: #FCD34D;"
-            "background-color: #1E3A5F; border: 1px solid #3B82F6;"
+            f"font-size: 12px; font-weight: bold; color: #FDE68A;"
+            f"background-color: {theme.ACCENT_BG}; border: none;"
             "border-radius: 6px; padding: 4px 12px;"
         )
         traj_row = QHBoxLayout()
@@ -1059,15 +1056,15 @@ class ScoutPanel(QWidget):
         self.video_mode_badge = QLabel("Video: OFF")
         self.video_mode_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.video_mode_badge.setStyleSheet(
-            "font-size: 10px; font-weight: bold; color: #E5E7EB;"
-            "background-color: #374151; border: 1px solid #4B5563;"
+            f"font-size: 10px; font-weight: bold; color: {theme.TEXT};"
+            f"background-color: {theme.BG_PANEL}; border: none;"
             "border-radius: 8px; padding: 3px 8px;"
         )
         self.video_group_layout.addWidget(self.video_mode_badge)
 
         self.video_placeholder = QLabel("Video non collegato")
         self.video_placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.video_placeholder.setStyleSheet("font-size: 11px; color: #D9CFC5;")
+        self.video_placeholder.setStyleSheet(f"font-size: 11px; color: {theme.TEXT_MUTED};")
         self.video_group_layout.addWidget(self.video_placeholder)
 
         video_actions_row = QHBoxLayout()
@@ -1102,6 +1099,11 @@ class ScoutPanel(QWidget):
         self.history_filter.addItems(["Tutti", "Punti", "Skill", "Sistema"])
         self.history_filter.currentTextChanged.connect(self._apply_history_filter)
         history_filter_row.addWidget(self.history_filter)
+        history_filter_row.addSpacing(8)
+        history_filter_row.addWidget(QLabel("Set:"))
+        self.set_selector = QComboBox()
+        self.set_selector.currentIndexChanged.connect(self._on_set_selector_changed)
+        history_filter_row.addWidget(self.set_selector)
         history_filter_row.addStretch()
         history_layout.addLayout(history_filter_row)
 
@@ -1132,33 +1134,33 @@ class ScoutPanel(QWidget):
         font = QFont("Monospace", 8)
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.events_list.setFont(font)
-        self.events_list.setStyleSheet("""
-            QTableWidget {
-                background-color: #2B211C;
-                alternate-background-color: #332620;
-                border: 1px solid #6E4B32;
-                gridline-color: #4A3528;
-                color: #F6EFE9;
-            }
-            QTableWidget::item {
+        self.events_list.setStyleSheet(f"""
+            QTableWidget {{
+                background-color: {theme.BG_DARK};
+                alternate-background-color: {theme.BG_ALT};
+                border: 1px solid {theme.BORDER};
+                gridline-color: {theme.BORDER_SOFT};
+                color: {theme.TEXT};
+            }}
+            QTableWidget::item {{
                 padding: 2px 6px;
                 border: none;
-                color: #F6EFE9;
-            }
-            QTableWidget::item:selected {
-                background-color: #6E4B32;
+                color: {theme.TEXT};
+            }}
+            QTableWidget::item:selected {{
+                background-color: {theme.ACCENT_DEEP};
                 color: #FFFFFF;
-            }
-            QHeaderView::section {
-                background-color: #1A1410;
-                color: #EBD8C5;
+            }}
+            QHeaderView::section {{
+                background-color: {theme.BG_DARK};
+                color: {theme.TEXT_SOFT};
                 font-weight: bold;
                 font-size: 9px;
                 padding: 3px 6px;
                 border: none;
-                border-right: 1px solid #4A3528;
+                border-right: 1px solid {theme.BORDER_SOFT};
                 font-family: monospace;
-            }
+            }}
         """)
         history_layout.addWidget(self.events_list)
 
@@ -1495,15 +1497,14 @@ class ScoutPanel(QWidget):
         # Richiede il ritorno alla lista scout
         self.back_requested.emit()
 
-    def _set_video_mode_badge(self, text: str, color: str, border: str):
-        # Imposta il badge con testo e colori per la modalità video
-        # Imposta il badge con testo e colori per la modalità video
+    def _set_video_mode_badge(self, text: str, color: str):
+        # Imposta il badge con testo e colore per la modalità video
         if not hasattr(self, "video_mode_badge"):
             return
         self.video_mode_badge.setText(text)
         self.video_mode_badge.setStyleSheet(
             "font-size: 10px; font-weight: bold; color: #F8FAFC;"
-            f"background-color: {color}; border: 1px solid {border};"
+            f"background-color: {color}; border: none;"
             "border-radius: 8px; padding: 3px 8px;"
         )
 
@@ -1514,18 +1515,18 @@ class ScoutPanel(QWidget):
         connected = bool(source_type)
 
         if not connected:
-            self._set_video_mode_badge("Video: OFF", "#374151", "#4B5563")
+            self._set_video_mode_badge("Video: OFF", theme.BG_PANEL)
             return
 
         if self.video_is_live:
-            self._set_video_mode_badge("Video: LIVE", "#9A3412", "#C2410C")
+            self._set_video_mode_badge("Video: LIVE", "#7F1D1D")
             return
 
         if self.video_paused:
-            self._set_video_mode_badge("Video: PAUSA", "#7C2D12", "#EA580C")
+            self._set_video_mode_badge("Video: PAUSA", "#7C2D12")
             return
 
-        self._set_video_mode_badge("Video: FILE", "#065F46", "#047857")
+        self._set_video_mode_badge("Video: FILE", "#065F46")
 
     def _update_video_pause_controls(self):
         # Aggiorna lo stato del pulsante pausa video
@@ -2435,12 +2436,12 @@ class ScoutPanel(QWidget):
 
         lbl_shortcuts = QLabel("")
         lbl_shortcuts.setWordWrap(True)
-        lbl_shortcuts.setStyleSheet("font-size: 10px; color: #D9CFC5;")
+        lbl_shortcuts.setStyleSheet(f"font-size: 10px; color: {theme.TEXT_MUTED};")
         layout.addWidget(lbl_shortcuts)
 
         lbl_hotkeys = QLabel("")
         lbl_hotkeys.setWordWrap(True)
-        lbl_hotkeys.setStyleSheet("font-size: 10px; color: #D9CFC5;")
+        lbl_hotkeys.setStyleSheet(f"font-size: 10px; color: {theme.TEXT_MUTED};")
         layout.addWidget(lbl_hotkeys)
 
         scope_row = QHBoxLayout()
@@ -2468,7 +2469,7 @@ class ScoutPanel(QWidget):
 
         lbl_points = QLabel("")
         lbl_points.setWordWrap(True)
-        lbl_points.setStyleSheet("font-size: 10px; color: #D9CFC5;")
+        lbl_points.setStyleSheet(f"font-size: 10px; color: {theme.TEXT_MUTED};")
         layout.addWidget(lbl_points)
 
         def refresh_preview_labels():
@@ -3671,6 +3672,20 @@ class ScoutPanel(QWidget):
             f"TO Ospiti: {self.timeouts_used.get('away', 0)}/{limit}"
         )
 
+    def _update_court_timeouts(self, timeout_home: int, timeout_away: int):
+        """Aggiorna pallini e label timeout (punto-nel-tempo nella cronologia)."""
+        limit = self._timeout_limit_per_set()
+        if hasattr(self, "home_court"):
+            self.home_court._timeout_used = timeout_home
+            self.home_court._timeout_limit = limit
+            self.home_court.update()
+        if hasattr(self, "away_court"):
+            self.away_court._timeout_used = timeout_away
+            self.away_court._timeout_limit = limit
+            self.away_court.update()
+        self.timeout_home_label.setText(f"TO Casa: {timeout_home}/{limit}")
+        self.timeout_away_label.setText(f"TO Ospiti: {timeout_away}/{limit}")
+
     def _format_seconds(self, total_seconds: int) -> str:
         # Formatta i secondi in MM:SS
         minutes = max(0, int(total_seconds)) // 60
@@ -3761,9 +3776,10 @@ class ScoutPanel(QWidget):
 
             label.setText(f"{team_name}\n{rotation_str}")
             label.setStyleSheet(
-                "font-size: 10px; font-weight: bold; color: #F6EFE9;"
-                "border: 1px solid #374151; border-radius: 8px; padding: 6px 4px;"
-                "background-color: #4B5563;"
+                f"font-size: 10px; font-weight: bold; color: {theme.TEXT};"
+                f"border: none;"
+                "border-radius: 8px; padding: 6px 4px;"
+                f"background-color: {theme.HOME_BG if side == 'home' else theme.AWAY_BG};"
             )
 
         # Pulsanti BATTUTA laterali
@@ -3775,9 +3791,9 @@ class ScoutPanel(QWidget):
             if is_serving:
                 btn.setText("BATTUTA")
                 btn.setStyleSheet(
-                    "font-size: 10px; font-weight: bold; color: white;"
-                    "border: 1px solid #C2410C; border-radius: 8px; padding: 6px 4px;"
-                    "background-color: #E95420;"
+                    f"font-size: 10px; font-weight: bold; color: {theme.ACCENT_TEXT};"
+                    f"border: none; border-radius: 8px; padding: 6px 4px;"
+                    f"background-color: {theme.ACCENT_DEEP};"
                 )
                 btn.setVisible(True)
                 self._reception_active = True
@@ -3929,11 +3945,24 @@ class ScoutPanel(QWidget):
         self.serve_overlay.clear_trajectory()
         self.serve_overlay.setGeometry(self.courts_container.rect())
 
+        # Campi cliccabili subito: si può scegliere la zona anche cliccando
+        # sul proprio campo, oltre che coi pulsanti Z1/Z5/Z6
+        self.home_court.setClickable(True)
+        self.away_court.setClickable(True)
+        # Torna alla vista campo se era attiva la vista formazione
+        if hasattr(self, "_court_stack") and self._court_stack.currentIndex() != 0:
+            self.btn_toggle_court_view.blockSignals(True)
+            self._court_stack.setCurrentIndex(0)
+            self.btn_toggle_court_view.setChecked(False)
+            self.btn_toggle_court_view.setText("Vista formazione")
+            self.btn_toggle_court_view.blockSignals(False)
+
         serving_team = self.current_context.get(f"{side}_team", {}).get(
             "name", "Casa" if side == "home" else "Ospiti"
         )
         self.subtitle.setText(
-            f"Battuta {serving_team}: seleziona la zona di partenza (Z1, Z5, Z6)"
+            f"Battuta {serving_team}: clicca la zona di partenza sul campo "
+            f"oppure usa i pulsanti (Z1, Z5, Z6)"
         )
         self._clear_player_highlight()
         self._refresh_setter_numbers()
@@ -3941,6 +3970,15 @@ class ScoutPanel(QWidget):
         for btn in self._serve_zone_buttons:
             btn.setVisible(True)
         self._serve_zone_label.setVisible(True)
+
+    def _nearest_serve_zone(self, pos_code: str) -> str:
+        """Zona di battuta (1/5/6) più vicina alla posizione cliccata."""
+        mapping = {
+            "P1": "1", "P2": "1",           # lato destro
+            "P3": "6",                      # centro
+            "P4": "5", "P5": "5", "P6": "6",  # lato sinistro / fondo
+        }
+        return mapping.get(str(pos_code), "1")
 
     def _on_serve_zone_selected(self, zone: str):
         if not self._serve_mode_active:
@@ -4023,12 +4061,25 @@ class ScoutPanel(QWidget):
             self._attack_end_side = None
             self.serve_overlay.clear_trajectory()
             self.serve_overlay.setGeometry(self.courts_container.rect())
+            # Torna alla vista campo se era attiva la vista formazione
+            self._force_court_view()
             self.subtitle.setText("Clicca sul giocatore che attacca")
             self.home_court.setClickable(True)
             self.away_court.setClickable(True)
             self._show_attack_formation()
         else:
             self._exit_attack_mode()
+
+    def _force_court_view(self):
+        """Garantisce la vista campo (serve/attacco richiedono click sui campi)."""
+        if not hasattr(self, "_court_stack"):
+            return
+        if self._court_stack.currentIndex() != 0:
+            self.btn_toggle_court_view.blockSignals(True)
+            self._court_stack.setCurrentIndex(0)
+            self.btn_toggle_court_view.setChecked(False)
+            self.btn_toggle_court_view.setText("Vista formazione")
+            self.btn_toggle_court_view.blockSignals(False)
 
     def _auto_enter_attack_after_reception(self):
         """Dopo una ricezione, entra automaticamente in modalità attacco."""
@@ -4043,6 +4094,8 @@ class ScoutPanel(QWidget):
         self._attack_end_side = None
         self.serve_overlay.clear_trajectory()
         self.serve_overlay.setGeometry(self.courts_container.rect())
+        # Torna alla vista campo se era attiva la vista formazione
+        self._force_court_view()
         self.subtitle.setText("Clicca sul giocatore che attacca")
         self.home_court.setClickable(True)
         self.away_court.setClickable(True)
@@ -4202,6 +4255,17 @@ class ScoutPanel(QWidget):
         if not self._serve_mode_active:
             return
 
+        # Zona di partenza non ancora scelta: accetta anche il click sul campo
+        # invece di obbligare i pulsanti Z1/Z5/Z6.
+        if self._serve_zone_start is None:
+            if side == self._serve_zone_start_side:
+                # Click sul proprio campo: usa la zona battuta più vicina
+                self._on_serve_zone_selected(self._nearest_serve_zone(pos_code))
+                return
+            # Click diretto sul campo avversario: zona di partenza default (1)
+            self._on_serve_zone_selected("1")
+            # e prosegui subito con il punto d'arrivo di questo click
+
         if self._serve_zone_end is None:
             logger.debug("Phase 1: serve arrival zone pos_code=%s zone=%s side=%s", pos_code, zone, side)
             self._serve_zone_end = zone
@@ -4212,7 +4276,7 @@ class ScoutPanel(QWidget):
             start_ov = self._zone_to_overlay(self._serve_zone_start_side, self._serve_zone_start)
             end_ov = self._zone_to_overlay(side, zone)
             if start_ov is not None and end_ov is not None:
-                self.serve_overlay.set_trajectory(start_ov, end_ov, "#22C55E")
+                self.serve_overlay.set_trajectory(start_ov, end_ov, theme.TRAJECTORY_ACTIVE)
 
             # Mostra descrizione traiettoria
             end_on_opponent = side != self.serving_side
@@ -4270,7 +4334,7 @@ class ScoutPanel(QWidget):
 
         if eval_code == "=":
             serve_eval = "#"
-            self.serve_overlay.set_trajectory_color("#000000")
+            self.serve_overlay.set_trajectory_color(theme.eval_line_color(serve_eval))
             self._submit_serve_and_reception(
                 self._serve_receiver, "=", serve_eval
             )
@@ -4278,8 +4342,7 @@ class ScoutPanel(QWidget):
             self._refresh_view()
         else:
             serve_eval = {"#": "-", "-": "+", "+": "-"}.get(eval_code, "-")
-            color = "#000000" if serve_eval == "#" else "#22C55E"
-            self.serve_overlay.set_trajectory_color(color)
+            self.serve_overlay.set_trajectory_color(theme.eval_line_color(serve_eval))
             self._submit_serve_and_reception(
                 self._serve_receiver, eval_code, serve_eval
             )
@@ -4507,7 +4570,7 @@ class ScoutPanel(QWidget):
         court = self.home_court if side == "home" else self.away_court
         rotation = self._get_current_rotation(side)
         if rotation is None:
-            court.set_positions(None)
+            court.set_reception_positions(None)
             return
         team_id = self._team_context(side).get("id")
         method_by_team = self.current_context.get("game_method_by_team", {})
@@ -4546,7 +4609,12 @@ class ScoutPanel(QWidget):
         self.away_court.set_reception_positions(None)
 
     def _update_reception_formation_display(self):
-        """Disegna le formazioni di ricezione sui campi."""
+        """Disegna le formazioni di ricezione sui campi.
+
+        La squadra in ricezione mostra sempre la propria formazione di ricezione
+        (sia durante la modalità battuta sia tra un rally e l'altro).
+        In modalità attacco i campi mostrano invece la formazione d'attacco.
+        """
         if not self.current_context:
             logger.debug("update_reception_formation_display: no context")
             return
@@ -4554,9 +4622,8 @@ class ScoutPanel(QWidget):
         logger.debug("update_reception_formation_display serve_mode=%s reception_active=%s serving=%s",
                       self._serve_mode_active, self._reception_active, self.serving_side)
 
-        if not self._reception_active and (self._attack_mode_active or not self._serve_mode_active):
-            self.home_court.set_reception_positions(None)
-            self.away_court.set_reception_positions(None)
+        # In modalità attacco la formazione d'attacco ha la precedenza
+        if self._attack_mode_active:
             return
 
         self._clear_attack_formation()
@@ -4568,11 +4635,12 @@ class ScoutPanel(QWidget):
                 continue
             rotation = self._get_current_rotation(side)
             if rotation is None:
-                court.set_reception_positions(None)
+                # Palleggiatore non impostato: mostra comunque una formazione
+                # plausibile con la rotazione di default invece della griglia
                 self.reception_rotation_hint[side] = "-"
-                continue
-
-            self.reception_rotation_hint[side] = str(rotation)
+                rotation = 1
+            else:
+                self.reception_rotation_hint[side] = str(rotation)
             logger.debug("%s rotation=%s", side, rotation)
 
             formations = self._formations_by_rotation.get(side, {})
@@ -5295,14 +5363,14 @@ class ScoutPanel(QWidget):
                     continue
                 if row == best_row:
                     active_item = self.events_list.item(row, 0)
-                    item.setBackground(QColor("#B45309"))
-                    item.setForeground(QColor("#FFF7ED"))
+                    item.setBackground(QColor(theme.ACCENT_DEEP))
+                    item.setForeground(QColor(theme.ACCENT_TEXT))
                     fnt = item.font()
                     fnt.setBold(True)
                     item.setFont(fnt)
                 else:
                     item.setBackground(QColor(0, 0, 0, 0))
-                    item.setForeground(QColor("#D9CFC5"))
+                    item.setForeground(QColor(theme.TEXT))
                     fnt = item.font()
                     fnt.setBold(False)
                     item.setFont(fnt)
@@ -5316,6 +5384,19 @@ class ScoutPanel(QWidget):
         self.active_history_event_id = (
             int(current_event_id) if current_event_id is not None else None
         )
+
+        rec_idx = self._find_history_record_index_by_event_id(current_event_id)
+        if rec_idx >= 0:
+            rec = self.history_records[rec_idx]
+            current_set_num = int(self.current_context.get("set_number", 1) or 1)
+            if rec.get("set_number") == current_set_num:
+                th = rec.get("timeout_home", 0)
+                ta = rec.get("timeout_away", 0)
+                self._update_court_timeouts(th, ta)
+            else:
+                self._update_court_timeouts(0, 0)
+        else:
+            self._update_court_timeouts(0, 0)
 
         if self.active_history_event_id is not None and self.active_history_event_id != previous_event_id:
             self._render_event_on_courts(self.active_history_event_id)
@@ -5352,8 +5433,16 @@ class ScoutPanel(QWidget):
         if event_id is not None:
             self._restore_event_state(event_id)
             self._render_event_on_courts(event_id)
-            self._update_timeout_labels()
             self._refresh_view()
+            rec_idx = self._find_history_record_index_by_event_id(event_id)
+            if rec_idx >= 0:
+                rec = self.history_records[rec_idx]
+                current_set_num = int(self.current_context.get("set_number", 1) or 1)
+                if rec.get("set_number") == current_set_num:
+                    th = rec.get("timeout_home")
+                    ta = rec.get("timeout_away")
+                    if th is not None and ta is not None:
+                        self._update_court_timeouts(th, ta)
 
             # Show system event notes as subtitle
             for record in self.history_records:
@@ -5458,7 +5547,18 @@ class ScoutPanel(QWidget):
                 end_zone = event.zone_end
 
                 skill_letter = str(event.skill or "") if hasattr(event, "skill") else ""
-                traj_text = describe_trajectory(start_zone, end_zone, skill_letter)
+                # Battuta/attacco/freeball attraversano la rete: la zona di arrivo
+                # è nel campo avversario. Alzata, muro e difesa restano nel
+                # campo della squadra che esegue l'azione.
+                cross_net = skill_letter in ("S", "A", "F")
+                end_side = ("away" if side == "home" else "home") if cross_net else side
+
+                traj_text = describe_trajectory(
+                    start_zone,
+                    end_zone,
+                    skill_letter,
+                    end_on_opponent_court=True if cross_net else None,
+                )
                 if skill_letter and traj_text:
                     skill_label = self.SKILL_NAMES.get(skill_letter, "")
                     if skill_label:
@@ -5468,18 +5568,11 @@ class ScoutPanel(QWidget):
                 if skill_letter == "R":
                     pass
                 elif start_zone and start_zone.isdigit() and end_zone and end_zone.isdigit():
-                    if start_zone == end_zone:
-                        self.serve_overlay.setGeometry(self.courts_container.rect())
-                        pos = self._zone_to_overlay(side, start_zone)
-                        if pos:
-                            self.serve_overlay.set_trajectory(pos, pos, color=traj_color)
-                    else:
-                        self.serve_overlay.setGeometry(self.courts_container.rect())
-                        opposite = "away" if side == "home" else "home"
-                        start_pos = self._zone_to_overlay(side, start_zone)
-                        end_pos = self._zone_to_overlay(opposite, end_zone)
-                        if start_pos and end_pos:
-                            self.serve_overlay.set_trajectory(start_pos, end_pos, color=traj_color)
+                    self.serve_overlay.setGeometry(self.courts_container.rect())
+                    start_pos = self._zone_to_overlay(side, start_zone)
+                    end_pos = self._zone_to_overlay(end_side, end_zone)
+                    if start_pos and end_pos:
+                        self.serve_overlay.set_trajectory(start_pos, end_pos, color=traj_color)
                 elif start_zone and start_zone.isdigit():
                     self.serve_overlay.setGeometry(self.courts_container.rect())
                     start_pos = self._zone_to_overlay(side, start_zone)
@@ -5487,8 +5580,7 @@ class ScoutPanel(QWidget):
                         self.serve_overlay.set_trajectory(start_pos, start_pos, color=traj_color)
                 elif end_zone and end_zone.isdigit():
                     self.serve_overlay.setGeometry(self.courts_container.rect())
-                    opposite = "away" if side == "home" else "home"
-                    end_pos = self._zone_to_overlay(opposite, end_zone)
+                    end_pos = self._zone_to_overlay(end_side, end_zone)
                     if end_pos:
                         self.serve_overlay.set_trajectory(end_pos, end_pos, color=traj_color)
 
@@ -5510,14 +5602,7 @@ class ScoutPanel(QWidget):
         return self._cell_to_overlay(court, pos)
 
     def _eval_to_color(self, evaluation: str | None) -> str:
-        return {
-            "#": "#FCD34D",  # ace → giallo oro (visibile su sfondo scuro)
-            "+": "#86EFAC",  # buono → verde chiaro
-            "!": "#EAB308",  # impreciso → giallo
-            "-": "#F97316",  # negativo → arancione
-            "=": "#EF4444",  # errore → rosso
-            "/": "#A78BFA",  # muro → viola
-        }.get(evaluation, "#22C55E")  # default verde
+        return theme.eval_line_color(evaluation)
 
     def _describe_event(self, event) -> str:
         skill_name = self.SKILL_NAMES.get(event.skill, "Evento")
@@ -5687,13 +5772,14 @@ class ScoutPanel(QWidget):
 
         menu.exec(self.events_list.viewport().mapToGlobal(pos))
 
-    def _apply_history_filter(self, _value=None):
+    def _apply_history_filter(self, _value=None, no_scroll=False):
         self.events_list.setRowCount(0)
         target_row = -1
         visible_rows = []
         for i, record in enumerate(self.history_records):
             kind = self._normalize_history_kind(record.get("kind"))
-            if record.get("record_type") == "group":
+            rt = record.get("record_type")
+            if rt == "group" or rt == "set_marker":
                 visible_rows.append(i)
                 continue
             if not self._matches_history_filter(kind):
@@ -5707,16 +5793,22 @@ class ScoutPanel(QWidget):
             event_id = record.get("event_id")
             timestamp = self._history_timestamp_from_record(record)
             is_group = record.get("record_type") == "group"
+            is_set_marker = record.get("record_type") == "set_marker"
 
-            if is_group:
+            if is_group or is_set_marker:
                 group_item = QTableWidgetItem(text)
                 group_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 fnt = QFont("Monospace", 8, QFont.Weight.Bold)
                 fnt.setStyleHint(QFont.StyleHint.Monospace)
                 group_item.setFont(fnt)
-                bg = QColor("#78350F")
-                group_item.setBackground(bg)
-                group_item.setForeground(QColor("#FEF3C7"))
+                if is_set_marker:
+                    bg = QColor(theme.ACCENT_DEEP)
+                    group_item.setBackground(bg)
+                    group_item.setForeground(QColor(theme.ACCENT_TEXT))
+                else:
+                    bg = QColor("#3B2F63")
+                    group_item.setBackground(bg)
+                    group_item.setForeground(QColor("#DDD6FE"))
                 self.events_list.setSpan(row_idx, 0, 1, 7)
                 self.events_list.setItem(row_idx, 0, group_item)
                 continue
@@ -5774,13 +5866,15 @@ class ScoutPanel(QWidget):
             ):
                 target_row = row_idx
 
-        if target_row >= 0:
-            self.events_list.scrollToItem(
-                self.events_list.item(target_row, 0),
-                QAbstractItemView.ScrollHint.PositionAtCenter,
-            )
-        else:
-            self.events_list.scrollToBottom()
+        if not no_scroll:
+            self._history_target_row = target_row
+            if target_row >= 0:
+                self.events_list.scrollToItem(
+                    self.events_list.item(target_row, 0),
+                    QAbstractItemView.ScrollHint.PositionAtTop,
+                )
+            else:
+                self.events_list.scrollToBottom()
         self._highlight_history_by_current_time(scroll_to_active=False)
 
     def _parse_history_text(self, text: str) -> dict:
@@ -5907,6 +6001,19 @@ class ScoutPanel(QWidget):
         self.history_records.append(record)
         self._apply_history_filter()
 
+    def _add_set_marker(self, set_number: int):
+        text = f"  ═══ Set {set_number} ═══"
+        record = {
+            "text": text,
+            "event_id": None,
+            "kind": "GR",
+            "timestamp_seconds": None,
+            "record_type": "set_marker",
+            "set_number": set_number,
+        }
+        self.history_records.append(record)
+        self._apply_history_filter()
+
     def _remove_history_item_by_event_id(self, event_id: int | None):
         # Rimuove un item dalla cronologia per ID
         if event_id is None:
@@ -5993,10 +6100,53 @@ class ScoutPanel(QWidget):
 
     def _update_set_nav_buttons(self):
         current = int(self.current_context.get("set_number", 1))
-        print(f"[DEBUG] _update_set_nav_buttons: current={current}")
+        max_set = max(getattr(self, "available_set_numbers", [1])) if hasattr(self, "available_set_numbers") else 5
         self.btn_prev_set.setEnabled(current > 1)
-        self.btn_next_set.setEnabled(current < 5)
+        self.btn_next_set.setEnabled(current < max_set)
         self.set_info.setText(f"Set {current}")
+
+    def _populate_set_selector(self):
+        """Popola il selettore set con i set esistenti del match."""
+        if not hasattr(self, "set_selector"):
+            return
+        self.set_selector.blockSignals(True)
+        self.set_selector.clear()
+        set_numbers = []
+        match_id = self.current_context.get("match_id") if self.current_context else None
+        if match_id is not None and self.db is not None:
+            try:
+                with self.db.session_scope() as session:
+                    from volleyball_scout.core.models import MatchSet
+                    rows = (
+                        session.query(MatchSet.set_number)
+                        .filter(MatchSet.match_id == match_id)
+                        .order_by(MatchSet.set_number.asc())
+                        .all()
+                    )
+                    set_numbers = [r[0] for r in rows]
+            except Exception:
+                pass
+        if not set_numbers:
+            set_numbers = [1]
+        self.available_set_numbers = set_numbers
+        for sn in set_numbers:
+            self.set_selector.addItem(f"Set {sn}", sn)
+        current = int(self.current_context.get("set_number", 1)) if self.current_context else 1
+        idx = self.set_selector.findData(current)
+        if idx >= 0:
+            self.set_selector.setCurrentIndex(idx)
+        self.set_selector.blockSignals(False)
+
+    def _on_set_selector_changed(self, index: int):
+        if index < 0:
+            return
+        set_number = self.set_selector.itemData(index)
+        if set_number is None:
+            return
+        current = int(self.current_context.get("set_number", 1))
+        if set_number == current:
+            return
+        self._switch_to_set(set_number)
 
     def _switch_to_set(self, set_number: int):
         set_number = max(1, min(5, int(set_number)))
@@ -6006,14 +6156,36 @@ class ScoutPanel(QWidget):
             return
         self.current_context["set_number"] = set_number
         self.current_set_id = None
-        self._load_set_state_from_db(allow_redirect=False)
+        self._load_set_state_from_db(allow_redirect=False, skip_scroll=True)
         print(f"[DEBUG] _switch_to_set: dopo load, set_number={self.current_context.get('set_number')}")
+        self._populate_set_selector()
         self._populate_court_from_lineup()
         self._refresh_view()
         self._clear_player_highlight()
         self.serve_overlay.clear_trajectory()
         self.subtitle.setText(f"Set {set_number} caricato")
-        self._add_group_separator(f"▶ Set {set_number}")
+        marker_idx = None
+        for i, rec in enumerate(self.history_records):
+            if rec.get("record_type") == "set_marker" and rec.get("set_number") == set_number:
+                marker_idx = i
+                break
+        if marker_idx is None:
+            self._add_set_marker(set_number)
+            marker_idx = len(self.history_records) - 1
+        self._history_target_index = marker_idx
+        self._apply_history_filter()
+        QTimer.singleShot(50, self._do_scroll_to_target)
+
+    def _do_scroll_to_target(self):
+        target = getattr(self, "_history_target_row", -1)
+        if target >= 0:
+            item = self.events_list.item(target, 0)
+            if item is not None:
+                self.events_list.scrollToItem(
+                    item, QAbstractItemView.ScrollHint.PositionAtTop
+                )
+        else:
+            self.events_list.scrollToBottom()
 
     def _go_to_prev_set(self):
         current = int(self.current_context.get("set_number", 1))
@@ -6700,7 +6872,7 @@ class ScoutPanel(QWidget):
             return self.HISTORY_KIND_SKILL
         return self.HISTORY_KIND_SYSTEM
 
-    def _load_set_state_from_db(self, allow_redirect=True):
+    def _load_set_state_from_db(self, allow_redirect=True, skip_scroll=False):
         """Carica punteggio/eventi già salvati del set corrente."""
         self.current_set_id = None
         self.event_counter = 0
@@ -6719,8 +6891,7 @@ class ScoutPanel(QWidget):
                 if set_record is not None:
                     self.current_context["score_home"] = 0
                     self.current_context["score_away"] = 0
-                    self.timeouts_used["home"] = int(getattr(set_record, "timeout_home", 0) or 0)
-                    self.timeouts_used["away"] = int(getattr(set_record, "timeout_away", 0) or 0)
+                    self.timeouts_used = {"home": 0, "away": 0}
                     self.elapsed_seconds = int(set_record.duration or 0)
                     self.elapsed_seconds_exact = float(max(0, self.elapsed_seconds))
 
@@ -6735,9 +6906,41 @@ class ScoutPanel(QWidget):
 
                     current_set_num = int(self.current_context.get("set_number", 1) or 1)
                     self._history_target_index = None
+                    prev_set_n = None
+                    timeout_by_set: dict[int, dict[str, int]] = {}
                     for event in events:
                         set_n = event.match_set.set_number if event.match_set else 1
+                        if set_n not in timeout_by_set:
+                            timeout_by_set[set_n] = {"home": 0, "away": 0}
+                        if prev_set_n is not None and set_n != prev_set_n:
+                            self.history_records.append({
+                                "text": f"  ═══ Set {set_n} ═══",
+                                "event_id": None,
+                                "kind": "GR",
+                                "timestamp_seconds": None,
+                                "record_type": "set_marker",
+                                "set_number": set_n,
+                                "timeout_home": 0,
+                                "timeout_away": 0,
+                            })
+                        if prev_set_n is None:
+                            self.history_records.append({
+                                "text": f"  ═══ Set {set_n} ═══",
+                                "event_id": None,
+                                "kind": "GR",
+                                "timestamp_seconds": None,
+                                "record_type": "set_marker",
+                                "set_number": set_n,
+                                "timeout_home": 0,
+                                "timeout_away": 0,
+                            })
+                        prev_set_n = set_n
                         note = event.notes or "Evento scouting"
+                        if note.startswith("Timeout"):
+                            ev_side = "home" if event.team_side == "a" else "away"
+                            if set_n == current_set_num:
+                                self.timeouts_used[ev_side] += 1
+                            timeout_by_set[set_n][ev_side] += 1
                         rot = getattr(event, "rotation", None)
                         rot_str = f" [R{rot}]" if rot and rot > 0 else ""
                         timestamp_text = self._format_seconds(
@@ -6763,6 +6966,8 @@ class ScoutPanel(QWidget):
                                 "score_away": sa_attr,
                                 "set_number": set_n,
                                 "system_dt": system_dt_str,
+                                "timeout_home": timeout_by_set[set_n]["home"],
+                                "timeout_away": timeout_by_set[set_n]["away"],
                             }
                         )
                         if event.rally_number is not None:
@@ -6772,7 +6977,7 @@ class ScoutPanel(QWidget):
                         if set_n == current_set_num and self._history_target_index is None:
                             self._history_target_index = len(self.history_records) - 1
 
-            self._apply_history_filter()
+            self._apply_history_filter(no_scroll=skip_scroll)
 
         except Exception as e:
             print(f"⚠️ Errore caricamento stato set: {e}")
@@ -6900,6 +7105,7 @@ class ScoutPanel(QWidget):
         self._ensure_set_with_events()
 
         self._load_set_state_from_db()
+        self._populate_set_selector()
 
         self._populate_court_from_lineup()
 
@@ -6912,9 +7118,20 @@ class ScoutPanel(QWidget):
                 self.subtitle.setText("Nessun evento trovato. Inizia lo scouting.")
 
         if self.history_records:
-            first_ts = self.history_records[0].get("timestamp_seconds", 0)
-            self.elapsed_seconds = int(first_ts)
-            self.elapsed_seconds_exact = float(first_ts)
+            match_status = self.current_context.get("match_status", "")
+            if match_status == "completed":
+                ref_ts = next(
+                    (r.get("timestamp_seconds") for r in self.history_records if r.get("timestamp_seconds") is not None),
+                    None,
+                )
+            else:
+                ref_ts = next(
+                    (r.get("timestamp_seconds") for r in reversed(self.history_records) if r.get("timestamp_seconds") is not None),
+                    None,
+                )
+            if ref_ts is not None:
+                self.elapsed_seconds = int(ref_ts)
+                self.elapsed_seconds_exact = float(ref_ts)
         elif self._resume_video_seconds is not None:
             self.elapsed_seconds_exact = float(max(0.0, self._resume_video_seconds))
             self.elapsed_seconds = int(self.elapsed_seconds_exact)
@@ -6964,7 +7181,7 @@ class ScoutPanel(QWidget):
 
         if not self.history_records:
             set_num = self.current_context.get("set_number", 1)
-            self._add_group_separator(f"Inizio Set {set_num}")
+            self._add_set_marker(set_num)
 
         self._refresh_view()
 
@@ -6978,6 +7195,10 @@ class ScoutPanel(QWidget):
         self._update_video_pause_controls()
 
         self._highlight_history_by_current_time(scroll_to_active=False)
+        if match_status == "completed":
+            self.events_list.scrollToTop()
+        else:
+            self.events_list.scrollToBottom()
         self.setFocus()
 
     def _migrate_schema(self):

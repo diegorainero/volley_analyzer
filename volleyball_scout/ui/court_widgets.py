@@ -43,6 +43,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+try:
+    from volleyball_scout.ui import theme
+except ImportError:
+    from . import theme
+
 
 class LiberoDragLabel(QLabel):
     """A label that can be dragged to swap the libero with a court player."""
@@ -162,7 +167,7 @@ class CourtFrame(QFrame):
         self._team_side = team_side
         self._reception_positions: dict[str, tuple[float, float]] = {}
         self.setStyleSheet(
-            "QFrame { background-color: #5D8CD8; }"
+            f"QFrame {{ background-color: {theme.COURT_SURFACE_DARK}; }}"
         )
 
     def paintEvent(self, event):
@@ -237,12 +242,12 @@ class TeamCourtWidget(QWidget):
     def _setup_ui(self, team_name: str):
         # Configura l'interfaccia utente.
         self.setStyleSheet(
-            """
-            TeamCourtWidget {
-                border: 1px solid #B79C8A;
+            f"""
+            TeamCourtWidget {{
+                border: 1px solid {theme.BORDER};
                 border-radius: 10px;
-                background-color: #2F241F;
-            }
+                background-color: {theme.BG_PANEL};
+            }}
             """
         )
 
@@ -277,8 +282,8 @@ class TeamCourtWidget(QWidget):
                 number_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 number_label.setFixedSize(44, 44)
                 number_label.setStyleSheet(
-                    "font-size: 18px; font-weight: bold; color: #111827;"
-                    "background-color: #E5E7EB; border: 1px solid #CBD5E1; border-radius: 22px;"
+                    f"font-size: 18px; font-weight: bold; color: {theme.TEXT};"
+                    f"background-color: {theme.PLAYER_BG}; border: 1px solid {theme.PLAYER_BORDER}; border-radius: 22px;"
                 )
 
                 cell_layout.addStretch(1)
@@ -329,18 +334,18 @@ class TeamCourtWidget(QWidget):
         # Applica lo stile al label del numero.
         if is_libero:
             label.setStyleSheet(
-                "font-size: 18px; font-weight: bold; color: #FFFFFF;"
-                "background-color: #F59E0B; border: 2px solid #D97706; border-radius: 22px;"
+                f"font-size: 18px; font-weight: bold; color: #FFFFFF;"
+                f"background-color: {theme.LIBERO_BG}; border: 2px solid {theme.LIBERO_BORDER}; border-radius: 22px;"
             )
         elif highlighted:
             label.setStyleSheet(
-                "font-size: 18px; font-weight: bold; color: #F8FAFC;"
-                "background-color: #DC2626; border: 1px solid #7F1D1D; border-radius: 22px;"
+                f"font-size: 18px; font-weight: bold; color: {theme.TEXT};"
+                f"background-color: {theme.HIGHLIGHT_BG}; border: 1px solid {theme.HIGHLIGHT_BORDER}; border-radius: 22px;"
             )
         else:
             label.setStyleSheet(
-                "font-size: 18px; font-weight: bold; color: #111827;"
-                "background-color: #E5E7EB; border: 1px solid #CBD5E1; border-radius: 22px;"
+                f"font-size: 18px; font-weight: bold; color: {theme.TEXT};"
+                f"background-color: {theme.PLAYER_BG}; border: 1px solid {theme.PLAYER_BORDER}; border-radius: 22px;"
             )
 
     def set_highlight_player(self, player_number):
@@ -617,11 +622,12 @@ class ServeTrajectoryOverlay(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._trajectory: list[QPointF] = []
-        self._trajectory_color = QColor("#EF4444")
+        self._trajectory_color = QColor("#FDE047")
 
-    def set_trajectory(self, start: QPointF, end: QPointF, color: str = "#22C55E"):
+    def set_trajectory(self, start: QPointF, end: QPointF, color: str = "#FDE047"):
         self._trajectory = [QPointF(start), QPointF(end)]
         self._trajectory_color = QColor(color)
+        self.raise_()
         self.update()
 
     def set_trajectory_color(self, color: str):
@@ -636,24 +642,68 @@ class ServeTrajectoryOverlay(QWidget):
     def paintEvent(self, event):
         if not self._trajectory:
             return
-        color = getattr(self, "_trajectory_color", QColor("#EF4444"))
+        color = getattr(self, "_trajectory_color", QColor("#FDE047"))
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(color, 3)
-        pen.setStyle(Qt.PenStyle.DashLine)
-        p.setPen(pen)
-        p.drawLine(self._trajectory[0], self._trajectory[-1])
 
-        end = self._trajectory[-1]
         start = self._trajectory[0]
+        end = self._trajectory[-1]
         dx = end.x() - start.x()
         dy = end.y() - start.y()
+        length = math.hypot(dx, dy)
+
+        # Punto degenere: disegna solo un marcatore circolare
+        if length < 2.0:
+            glow = QColor(color)
+            glow.setAlpha(90)
+            p.setPen(QPen(glow, 1))
+            p.setBrush(QColor(color))
+            p.drawEllipse(end, 7, 7)
+            p.setPen(QPen(QColor("#0B1120"), 2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(end, 9, 9)
+            p.end()
+            return
+
+        # Alone luminoso largo sotto la linea
+        glow = QColor(color)
+        glow.setAlpha(80)
+        p.setPen(QPen(glow, 11, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(start, end)
+
+        # Contorno scuro per staccare la linea da qualsiasi sfondo
+        halo = QColor("#0B1120")
+        halo.setAlpha(190)
+        p.setPen(QPen(halo, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(start, end)
+
+        # Linea principale
+        pen = QPen(color, 4)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        p.drawLine(start, end)
+
+        # Freccia di direzione
         angle = math.atan2(dy, dx)
-        arrow_len = 14.0
+        arrow_len = 16.0
         arrow_angle = 0.45
         ax1 = end.x() - arrow_len * math.cos(angle - arrow_angle)
         ay1 = end.y() - arrow_len * math.sin(angle - arrow_angle)
         ax2 = end.x() - arrow_len * math.cos(angle + arrow_angle)
         ay2 = end.y() - arrow_len * math.sin(angle + arrow_angle)
+        p.setPen(QPen(halo, 2))
         p.setBrush(color)
         p.drawPolygon(end, QPointF(ax1, ay1), QPointF(ax2, ay2))
+
+        # Marcatore di partenza (origine azione)
+        start_ring = QColor(color)
+        start_ring.setAlpha(120)
+        p.setBrush(start_ring)
+        p.setPen(QPen(QColor("#0B1120"), 1))
+        p.drawEllipse(start, 6, 6)
+
+        # Marcatore di arrivo
+        p.setBrush(QColor("#FFFFFF"))
+        p.setPen(QPen(color, 2))
+        p.drawEllipse(end, 4, 4)
+        p.end()

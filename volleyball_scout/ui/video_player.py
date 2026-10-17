@@ -547,7 +547,7 @@ class VideoPlayer(QWidget):
         self.preview_label.setMinimumHeight(320)
         self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_label.setStyleSheet(
-            "border: 1px solid #6E4B32; border-radius: 8px; padding: 8px;"
+            "border: none; border-radius: 8px; padding: 8px;"
         )
         self.preview_label.setWordWrap(True)
         layout.addWidget(self.preview_label, 1)

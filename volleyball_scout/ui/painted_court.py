@@ -5,6 +5,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QLinearGradient,
     QMouseEvent,
     QPainter,
     QPen,
@@ -15,6 +16,11 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QWidget,
 )
+
+try:
+    from volleyball_scout.ui import theme
+except ImportError:
+    from . import theme
 
 # Old TeamCourtWidget visual grids — maps (row, col) to position code
 # Row 0 = top (left sideline area), Row 2 = bottom (right sideline area)
@@ -47,7 +53,7 @@ POSITION_ORDER = ["P5", "P4", "P6", "P3", "P1", "P2"]
 
 
 class _DragLabel(QLabel):
-    def __init__(self, text: str, color: str = "#F59E0B", parent=None):
+    def __init__(self, text: str, color: str = theme.LIBERO_BG, parent=None):
         super().__init__(parent)
         self._drag_color = color
         self.setText(text)
@@ -59,7 +65,7 @@ class _DragLabel(QLabel):
             QLabel {{
                 background-color: {color};
                 color: #FFFFFF;
-                border: 2px solid #D97706;
+                border: 2px solid {theme.LIBERO_BORDER};
                 border-radius: 20px;
                 font-weight: bold;
             }}
@@ -75,6 +81,16 @@ class _DragLabel(QLabel):
         parent = self.parent()
         if parent and hasattr(parent, '_handle_libero_drop'):
             parent._handle_libero_drop(self, event.globalPosition().toPoint())
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent):
+        # Doppio-click sul pallino del libero: rimanda il sostituto in campo
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            parent = self.parent()
+            if parent and hasattr(parent, '_request_libero_revert'):
+                parent._request_libero_revert()
+                return
+        super().mouseDoubleClickEvent(event)
 
 
 class PaintedCourt(QWidget):
@@ -98,7 +114,6 @@ class PaintedCourt(QWidget):
         self._timeout_limit: int = 2
 
         self._drag_label: _DragLabel | None = None
-        self._replaced_label: QLabel | None = None
         self._flash_pos: str | None = None
         self._timeout_flash: bool = False
 
@@ -129,7 +144,6 @@ class PaintedCourt(QWidget):
         self._timeout_used = int(timeout_used)
         self._timeout_limit = max(1, int(timeout_limit))
         self._update_libero_label()
-        self._update_replaced_label(replaced_player)
         self.update()
 
     def set_highlight_player(self, number: str | None):
@@ -209,6 +223,7 @@ class PaintedCourt(QWidget):
         return QPointF(dr.x() + nx * dr.width(), dr.y() + ny * dr.height())
 
     def _find_pos_at(self, pos: QPointF) -> str | None:
+        # 1) Hit diretto entro il raggio del pallino
         for pos_code in POSITION_ORDER:
             center = self._cell_center(pos_code)
             if center is None:
@@ -217,6 +232,22 @@ class PaintedCourt(QWidget):
             dy = pos.y() - center.y()
             if dx * dx + dy * dy <= 22 * 22:
                 return pos_code
+
+        # 2) Fallback: click altrove sul campo -> cella più vicina
+        #    (il campo disegnato invita a cliccare sulle zone, non solo sui pallini)
+        dr = self._draw_rect()
+        if dr.contains(pos):
+            best_pos = None
+            best_dist = None
+            for pos_code in POSITION_ORDER:
+                center = self._cell_center(pos_code)
+                if center is None:
+                    continue
+                dist = (pos.x() - center.x()) ** 2 + (pos.y() - center.y()) ** 2
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best_pos = pos_code
+            return best_pos
         return None
 
     def _find_pos_code_for_player(self, number: str) -> str | None:
@@ -234,6 +265,17 @@ class PaintedCourt(QWidget):
                 self._drag_label.show()
             else:
                 self._drag_label.setText(self._libero_number)
+            if self._active_player:
+                self._drag_label.setToolTip(
+                    f"Libero #{self._libero_number} — dentro per #{self._active_player}\n"
+                    "Trascina su un altro giocatore per sostituirlo\n"
+                    "Doppio-click per far rientrare il sostituto"
+                )
+            else:
+                self._drag_label.setToolTip(
+                    f"Libero #{self._libero_number}\n"
+                    "Trascina su un giocatore per sostituirlo"
+                )
             pos_code = self._find_pos_code_for_player(self._libero_number)
             if pos_code:
                 center = self._cell_center(pos_code)
@@ -245,31 +287,6 @@ class PaintedCourt(QWidget):
             if self._drag_label:
                 self._drag_label.hide()
 
-    def _update_replaced_label(self, replaced_player: str | None):
-        rp = self._clean(replaced_player)
-        if rp:
-            if self._replaced_label is None:
-                self._replaced_label = QLabel(self)
-                self._replaced_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                self._replaced_label.setStyleSheet("""
-                    QLabel {
-                        background-color: #374151;
-                        color: #F97316;
-                        border: 1px solid #F97316;
-                        border-radius: 4px;
-                        padding: 2px 6px;
-                        font-size: 9px;
-                        font-weight: bold;
-                    }
-                """)
-                self._replaced_label.show()
-            self._replaced_label.setText(f"#{rp}")
-            self._replaced_label.adjustSize()
-            self._replaced_label.move(self.width() - self._replaced_label.width() - 8, 8)
-        else:
-            if self._replaced_label:
-                self._replaced_label.hide()
-
     def _handle_libero_drop(self, label: _DragLabel, global_pos):
         local = self.mapFromGlobal(global_pos)
         pos_code = self._find_pos_at(QPointF(local))
@@ -278,9 +295,20 @@ class PaintedCourt(QWidget):
             if player_num and player_num != self._libero_number:
                 self.liberoDropped.emit(self._side, pos_code, player_num, self._libero_number)
 
-    def mouseDoubleClickEvent(self, event):
+    def _request_libero_revert(self):
+        # Rimanda in campo il giocatore sostituito dal libero
         if self._active_player:
             self.liberoRevertRequested.emit(self._active_player)
+
+    def mouseDoubleClickEvent(self, event):
+        # Doppio-click sul pallino/cella del libero: annulla la sostituzione
+        pos = event.position()
+        pos_code = self._find_pos_at(pos)
+        if pos_code and self._libero_number and self._active_player:
+            player_num = self._clean(self._lineup.get(pos_code))
+            if player_num == self._libero_number:
+                self._request_libero_revert()
+                return
         super().mouseDoubleClickEvent(event)
 
     # ---- Event handling ----
@@ -317,10 +345,6 @@ class PaintedCourt(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._update_libero_label()
-        if self._replaced_label:
-            self._replaced_label.move(
-                self.width() - self._replaced_label.width() - 8, 8
-            )
 
     # ---- Painting ----
 
@@ -347,9 +371,37 @@ class PaintedCourt(QWidget):
 
     def _draw_background(self, p: QPainter):
         dr = self._draw_rect()
-        p.setBrush(QBrush(QColor("#2F241F")))
-        p.setPen(QPen(QColor("#B79C8A"), 1))
+
+        # Pannello esterno scuro
+        p.setBrush(QBrush(QColor(theme.BG_PANEL)))
+        p.setPen(QPen(QColor(theme.BORDER), 1))
         p.drawRoundedRect(dr, 10, 10)
+
+        # Superficie di gioco con leggero gradiente blu
+        inset = 6.0
+        court = dr.adjusted(inset, inset, -inset, -inset)
+        gradient = QLinearGradient(court.topLeft(), court.bottomRight())
+        gradient.setColorAt(0.0, QColor(theme.COURT_SURFACE_DARK))
+        gradient.setColorAt(1.0, QColor("#16275B"))
+        p.setBrush(QBrush(gradient))
+        p.setPen(QPen(QColor(theme.COURT_LINE), 1))
+        p.drawRoundedRect(court, 6, 6)
+
+        # Linea dei 3 metri (tratteggiata) a un terzo dalla rete
+        net_on_left = self._side == "away"
+        attack_x = (
+            court.left() + court.width() / 3.0
+            if net_on_left
+            else court.right() - court.width() / 3.0
+        )
+        dash_pen = QPen(QColor(theme.COURT_LINE), 1)
+        dash_pen.setStyle(Qt.PenStyle.DashLine)
+        p.setPen(dash_pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawLine(
+            QPointF(attack_x, court.top() + 2),
+            QPointF(attack_x, court.bottom() - 2),
+        )
 
     def _draw_positions(self, p: QPainter):
         for pos_code in POSITION_ORDER:
@@ -377,29 +429,29 @@ class PaintedCourt(QWidget):
             radius = 18
 
             if is_libero:
-                bg = QColor("#F59E0B")
-                border = QPen(QColor("#D97706"), 2)
+                bg = QColor(theme.LIBERO_BG)
+                border = QPen(QColor(theme.LIBERO_BORDER), 2)
             elif is_highlighted:
-                bg = QColor("#DC2626")
-                border = QPen(QColor("#7F1D1D"), 2)
+                bg = QColor(theme.HIGHLIGHT_BG)
+                border = QPen(QColor(theme.HIGHLIGHT_BORDER), 2)
             elif self._clickable and pos_code == self._hover_pos:
-                bg = QColor("#4B5563")
-                border = QPen(QColor("#6B7280"), 2)
+                bg = QColor(theme.PLAYER_HOVER_BG)
+                border = QPen(QColor(theme.ACCENT), 2)
             else:
-                bg = QColor("#1F2937")
-                border = QPen(QColor("#374151"), 2)
+                bg = QColor(theme.PLAYER_BG)
+                border = QPen(QColor(theme.PLAYER_BORDER), 2)
 
             is_flash = pos_code == self._flash_pos
 
             if is_setter and not is_libero:
-                border = QPen(QColor("#1D6CFF"), 2)
+                border = QPen(QColor(theme.SETTER_BORDER), 2)
 
             p.setBrush(QBrush(bg))
             p.setPen(border)
             p.drawEllipse(center, radius, radius)
 
             if is_flash:
-                p.setPen(QPen(QColor("#22C55E"), 2))
+                p.setPen(QPen(QColor(theme.FLASH_RING), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(center, radius + 3, radius + 3)
 
@@ -409,7 +461,7 @@ class PaintedCourt(QWidget):
 
             f = QFont("Segoe UI", 9, QFont.Weight.Bold)
             p.setFont(f)
-            p.setPen(QColor("#F6EFE9"))
+            p.setPen(QColor(theme.TEXT))
             p.drawText(
                 QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
                 Qt.AlignmentFlag.AlignCenter,
@@ -419,12 +471,33 @@ class PaintedCourt(QWidget):
             zone = self._zone_for_pos(pos_code)
             f_small = QFont("Segoe UI", 5)
             p.setFont(f_small)
-            p.setPen(QColor("#B0C4DE"))
+            p.setPen(QColor(theme.COURT_ZONE_LABEL))
             p.drawText(
                 QRectF(center.x() - 16, center.y() + radius + 8, 32, 10),
                 Qt.AlignmentFlag.AlignCenter,
                 f"Z{zone}",
             )
+
+            # Chip con il numero del giocatore sostituito, accanto al pallino del libero
+            if is_libero and self._active_player:
+                self._draw_replaced_chip(p, center, radius)
+
+    def _draw_replaced_chip(self, p: QPainter, center: QPointF, radius: float):
+        """Disegna accanto al pallino del libero il numero di chi è fuori."""
+        chip_w, chip_h = 22.0, 14.0
+        cx = center.x() + radius - 4.0
+        cy = center.y() - radius - 2.0
+
+        chip_rect = QRectF(cx - chip_w / 2.0, cy - chip_h / 2.0, chip_w, chip_h)
+        p.setBrush(QBrush(QColor("#0F172A")))
+        ring = QPen(QColor(theme.ACCENT), 1)
+        p.setPen(ring)
+        p.drawRoundedRect(chip_rect, 5.0, 5.0)
+
+        f_chip = QFont("Segoe UI", 6, QFont.Weight.Bold)
+        p.setFont(f_chip)
+        p.setPen(QColor(theme.ACCENT_TEXT))
+        p.drawText(chip_rect, Qt.AlignmentFlag.AlignCenter, str(self._active_player))
 
     def _draw_reception(self, p: QPainter):
         for pos_code in POSITION_ORDER:
@@ -435,8 +508,8 @@ class PaintedCourt(QWidget):
             player_num = self._clean(self._lineup.get(pos_code))
 
             radius = 14
-            bg = QColor("#2D1B69")
-            border = QPen(QColor("#6D4FCF"), 2)
+            bg = QColor("#0B1E36")
+            border = QPen(QColor(theme.ACCENT), 2)
 
             p.setBrush(QBrush(bg))
             p.setPen(border)
@@ -445,7 +518,7 @@ class PaintedCourt(QWidget):
             display = player_num or "-"
             f = QFont("Segoe UI", 7, QFont.Weight.Bold)
             p.setFont(f)
-            p.setPen(QColor("#FFFFFF"))
+            p.setPen(QColor(theme.TEXT))
             p.drawText(
                 QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
                 Qt.AlignmentFlag.AlignCenter,
@@ -456,14 +529,15 @@ class PaintedCourt(QWidget):
         p1_center = self._cell_center("P1")
         if p1_center is None:
             return
-        p.setBrush(QBrush(QColor("#EF4444")))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(QPointF(p1_center.x(), p1_center.y() - 26), 6, 6)
+        ball_color = QColor("#FCD34D")
+        p.setBrush(QBrush(ball_color))
+        p.setPen(QPen(QColor("#B45309"), 1))
+        p.drawEllipse(QPointF(p1_center.x(), p1_center.y() - 26), 7, 7)
         f = QFont("Segoe UI", 6, QFont.Weight.Bold)
         p.setFont(f)
-        p.setPen(QColor("#FFFFFF"))
+        p.setPen(QColor("#7C2D12"))
         p.drawText(
-            QRectF(p1_center.x() - 6, p1_center.y() - 32, 12, 12),
+            QRectF(p1_center.x() - 7, p1_center.y() - 33, 14, 14),
             Qt.AlignmentFlag.AlignCenter,
             "S",
         )
@@ -472,7 +546,7 @@ class PaintedCourt(QWidget):
         dr = self._draw_rect()
         cx = dr.x() + dr.width() / 2
         y = dr.y() + dr.height() - 20
-        p.setPen(QPen(QColor("#B0C4DE"), 1))
+        p.setPen(QPen(QColor(theme.TEXT_MUTED), 1))
         f = QFont("Segoe UI", 6, QFont.Weight.Bold)
         p.setFont(f)
         p.drawText(
@@ -492,12 +566,12 @@ class PaintedCourt(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
             else:
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor("#6B7280"), 1))
+                p.setPen(QPen(QColor(theme.BORDER_STRONG), 1))
             p.drawEllipse(QPointF(dot_x, y + 6), dot_radius, dot_radius)
 
     def _draw_timeout_flash(self, p: QPainter):
         dr = self._draw_rect()
-        p.setBrush(QBrush(QColor(0, 0, 0, 140)))
+        p.setBrush(QBrush(QColor(8, 15, 30, 160)))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(dr, 10, 10)
         f = QFont("Segoe UI", 14, QFont.Weight.Bold)

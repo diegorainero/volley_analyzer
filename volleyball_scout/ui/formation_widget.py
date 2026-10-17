@@ -13,6 +13,11 @@ from PyQt6.QtWidgets import (
     QFrame,
 )
 
+try:
+    from volleyball_scout.ui import theme
+except ImportError:
+    from . import theme
+
 POS_TO_ZONE = {"P1": "1", "P2": "2", "P3": "3", "P4": "4", "P5": "5", "P6": "6"}
 VISUAL_GRID_HOME = (("P5", "P4"), ("P6", "P3"), ("P1", "P2"))
 VISUAL_GRID_AWAY = (("P2", "P1"), ("P3", "P6"), ("P4", "P5"))
@@ -44,14 +49,14 @@ class PlayerCell(QFrame):
         radius = min(r.width(), r.height()) * 0.32
 
         if self._is_libero:
-            bg = QColor("#F59E0B")
-            border = QPen(QColor("#D97706"), 2)
+            bg = QColor(theme.LIBERO_BG)
+            border = QPen(QColor(theme.LIBERO_BORDER), 2)
         elif self._highlighted:
-            bg = QColor("#DC2626")
-            border = QPen(QColor("#7F1D1D"), 2)
+            bg = QColor(theme.HIGHLIGHT_BG)
+            border = QPen(QColor(theme.HIGHLIGHT_BORDER), 2)
         else:
-            bg = QColor("#E5E7EB")
-            border = QPen(QColor("#CBD5E1"), 1)
+            bg = QColor(theme.PLAYER_BG)
+            border = QPen(QColor(theme.PLAYER_BORDER), 1)
 
         p.setPen(border)
         p.setBrush(bg)
@@ -61,7 +66,7 @@ class PlayerCell(QFrame):
         if self._setter_number and self._player_number == self._setter_number:
             display = f"{self._player_number}P"
 
-        p.setPen(QColor("#111827") if not self._is_libero else QColor("#FFFFFF"))
+        p.setPen(QColor("#FFFFFF") if not self._is_libero else QColor("#7C2D12"))
         f = QFont()
         f.setPointSize(int(radius * 0.55))
         f.setBold(True)
@@ -92,9 +97,9 @@ class HalfCourtWidget(QWidget):
 
         self.setStyleSheet("""
             HalfCourtWidget {
-                border: 1px solid #B79C8A;
+                border: 1px solid #334155;
                 border-radius: 10px;
-                background-color: #2F241F;
+                background-color: #16223A;
             }
         """)
 
@@ -106,7 +111,7 @@ class HalfCourtWidget(QWidget):
 
         court_frame = QFrame()
         court_frame.setStyleSheet(
-            "QFrame { background-color: #5D8CD8; border-radius: 6px; }"
+            f"QFrame {{ background-color: {theme.COURT_SURFACE_DARK}; border-radius: 6px; }}"
         )
         court_layout = QVBoxLayout(court_frame)
         court_layout.setContentsMargins(10, 10, 10, 10)
@@ -130,12 +135,12 @@ class HalfCourtWidget(QWidget):
             lineup = {}
         for pos_code, cell in self._cells.items():
             raw = lineup.get(pos_code, "-")
-            num = raw.strip()
-            if not num or num == "-":
+            num = str(raw).strip() if raw is not None else ""
+            if not num or num == "-" or num == "None":
                 cell.set_player("-", setter=self._setter_number)
                 continue
-            is_libero = self._libero_number is not None and num == self._libero_number
-            highlighted = self._highlight_number is not None and num == self._highlight_number
+            is_libero = self._libero_number is not None and num == str(self._libero_number)
+            highlighted = self._highlight_number is not None and num == str(self._highlight_number)
             cell.set_player(num, highlighted=highlighted, is_libero=is_libero,
                             setter=self._setter_number)
 

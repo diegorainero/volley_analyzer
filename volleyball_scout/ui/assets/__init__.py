@@ -19,6 +19,7 @@ SECTION_ICON_FILES = {
     "formation": "formation.svg",
     "scout": "scout.svg",
     "stats": "stats.svg",
+    "video_analisi": "video_analisi.svg",
 }
 
 ROLE_ICON_FILES = {
