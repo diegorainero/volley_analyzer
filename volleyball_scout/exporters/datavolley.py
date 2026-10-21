@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from datetime import datetime
@@ -25,7 +26,12 @@ class DataVolleyExporter:
     def __init__(self, session: Session):
         self.session = session
 
-    def export(self, match_id: int, output_path: str | Path) -> Path:
+    def export(
+        self,
+        match_id: int,
+        output_path: str | Path,
+        skills: list[str] | None = None,
+    ) -> Path:
         output_path = Path(output_path)
         match = self.session.get(Match, match_id)
         if not match:
@@ -35,8 +41,11 @@ class DataVolleyExporter:
             self.session.query(ScoutEvent)
             .filter(ScoutEvent.match_id == match_id)
             .order_by(ScoutEvent.id)
-            .all()
         )
+        normalized_skills = [s.strip().upper() for s in (skills or []) if s and s.strip()]
+        if normalized_skills:
+            events = events.filter(ScoutEvent.skill.in_(normalized_skills))
+        events = events.all()
 
         sets = (
             self.session.query(MatchSet)
@@ -122,6 +131,7 @@ class DataVolleyExporter:
 
     def _write_scout(self, f: TextIO, events: list[ScoutEvent], match: Match):
         f.write("[3SCOUT]\n")
+        lineups = self._load_lineups(match)
         current_set = 0
         for ev in events:
             if ev.set_id:
@@ -135,11 +145,34 @@ class DataVolleyExporter:
                     pass
                 current_set = set_num
 
-            line = self._event_to_line(ev, set_num)
+            line = self._event_to_line(ev, set_num, lineups)
             if line:
                 f.write(line + "\n")
 
-    def _event_to_line(self, ev: ScoutEvent, set_num: int) -> str | None:
+    def _load_lineups(self, match: Match) -> dict[int, dict]:
+        pos_codes = ["P1", "P2", "P3", "P4", "P5", "P6"]
+        default = {"home": {pos: "0" for pos in pos_codes}, "away": {pos: "0" for pos in pos_codes}}
+        lineups: dict[int, dict] = {}
+        for ms in self.session.query(MatchSet).filter(MatchSet.match_id == match.id):
+            entry = {"home": dict(default["home"]), "away": dict(default["away"])}
+            for side in ("home", "away"):
+                raw = getattr(ms, f"{side}_lineup", None)
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                for pos in pos_codes:
+                    val = data.get(pos)
+                    if val is not None and str(val).strip():
+                        entry[side][pos] = str(val).strip()
+            lineups[ms.set_number] = entry
+        return lineups
+
+    def _event_to_line(self, ev: ScoutEvent, set_num: int, lineups: dict[int, dict]) -> str | None:
         skill_dv = SKILL_TO_DV.get(ev.skill, ev.skill or "??")
         number = f"{ev.player.number:02d}" if ev.player else "00"
         eval_code = ev.evaluation or "-"
@@ -166,7 +199,15 @@ class DataVolleyExporter:
         if combo:
             code += f"~{combo}"
 
+        pos_codes = ["P1", "P2", "P3", "P4", "P5", "P6"]
+        empty = {pos: "0" for pos in pos_codes}
+        lineup = lineups.get(set_num, {"home": empty, "away": empty})
+        lineup_cells = (
+            [str(lineup["home"].get(pos, "0")) for pos in pos_codes]
+            + [str(lineup["away"].get(pos, "0")) for pos in pos_codes]
+        )
+
         return (
             f"{code};;;;;;;{ts_str};{set_num};1;1;{score_h};{rally};;"
-            f"0;0;0;0;0;0;0;0;0;0;0;0;"
+            + ";".join(lineup_cells) + ";"
         )

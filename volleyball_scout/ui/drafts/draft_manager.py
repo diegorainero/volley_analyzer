@@ -2,11 +2,10 @@
 DraftManager - Gestisce il salvataggio automatico e il ripristino delle bozze
 """
 
-from datetime import datetime
 from typing import Optional
 
 from volleyball_scout.core.database import DatabaseManager
-from volleyball_scout.core.models import Match, MatchPlayer, ScoutEvent
+from volleyball_scout.core.models import Match, MatchPlayer, ScoutEvent, utc_now
 
 
 class DraftManager:
@@ -33,7 +32,7 @@ class DraftManager:
             match = Match(
                 home_team_id=home_team_id,
                 away_team_id=away_team_id,
-                date=datetime.utcnow(),
+                date=utc_now(),
                 notes=notes,
                 status="draft",
             )
@@ -118,7 +117,7 @@ class DraftManager:
                 return False
 
             match.status = "draft"
-            match.updated_at = datetime.utcnow()
+            match.updated_at = utc_now()
             if notes:
                 match.notes = notes
 
@@ -141,7 +140,7 @@ class DraftManager:
                 return False
 
             match.status = "in_progress"
-            match.updated_at = datetime.utcnow()
+            match.updated_at = utc_now()
             session.commit()
             return True
 
@@ -161,7 +160,7 @@ class DraftManager:
                 return False
 
             match.status = "completed"
-            match.updated_at = datetime.utcnow()
+            match.updated_at = utc_now()
             session.commit()
             return True
 

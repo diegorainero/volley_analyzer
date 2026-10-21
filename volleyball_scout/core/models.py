@@ -4,7 +4,7 @@ SQLAlchemy ORM compatibile SQLite (locale) e PostgreSQL (cloud)
 """
 
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -22,6 +22,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import declarative_base, relationship
 
 Base = declarative_base()
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 # ─────────────────────────────────────────
@@ -74,7 +78,7 @@ class Team(Base):
     category = Column(String(50))  # es. "Serie A1", "Under 18"
     venue = Column(String(150))  # Impianto di gioco
     logo = Column(String(250))  # Path o URL logo
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     players = relationship(
         "Player", back_populates="team", cascade="all, delete-orphan"
@@ -142,7 +146,7 @@ class Match(Base):
     id = Column(Integer, primary_key=True)
     home_team_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
     away_team_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
-    date = Column(DateTime, nullable=False, default=datetime.utcnow)
+    date = Column(DateTime, nullable=False, default=utc_now)
     venue = Column(String(150))
     competition = Column(String(100))
     video_path = Column(String(500))  # path al file video
@@ -150,8 +154,8 @@ class Match(Base):
     notes = Column(Text)
     status = Column(String(20), default="draft")  # draft, in_progress, completed
     game_method = Column(String(10), default="P-S-C")  # P-S-C o P-C-S
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     home_team = relationship(
         "Team", foreign_keys=[home_team_id], back_populates="matches_home"
@@ -216,7 +220,7 @@ class MatchSetReceptionLayout(Base):
     set_number = Column(Integer, nullable=False)
     team_side = Column(String(10), nullable=False)  # home | away
     positions_json = Column(Text, nullable=False, default="{}")
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     match = relationship("Match")
 
@@ -263,7 +267,7 @@ class ScoutEvent(Base):
 
     # Metadata
     notes = Column(Text)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utc_now)
 
     match = relationship("Match", back_populates="events")
     match_set = relationship("MatchSet", back_populates="events")

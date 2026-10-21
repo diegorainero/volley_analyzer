@@ -91,6 +91,15 @@ except ImportError:
         VideoPlayer = None
 
 try:
+    from volleyball_scout.ui.video_analysis_panel import VideoAnalysisPanel
+except ImportError:
+    try:
+        from .video_analysis_panel import VideoAnalysisPanel
+    except ImportError as e:
+        print(f"⚠️ Warning: VideoAnalysisPanel not available: {e}")
+        VideoAnalysisPanel = None
+
+try:
     from volleyball_scout.ui.drafts.draft_widget import DraftListWidget
 except ImportError:
     try:
@@ -572,6 +581,11 @@ class DashboardView(QWidget):
                 "description": "Analisi video con AI",
                 "section_id": "video_analisi",
             },
+            {
+                "title": "Analisi Visiva",
+                "description": "Analisi manuale frame-by-frame dei gesti tecnici",
+                "section_id": "video_analysis",
+            },
         ]
 
         for idx, card in enumerate(cards):
@@ -810,6 +824,14 @@ class VolleyballScoutApp(QMainWindow):
             action_video.setIcon(get_section_icon("video_analisi", size=18))
         action_video.triggered.connect(lambda: self._show_section("video_analisi"))
         view_menu.addAction(action_video)
+
+        action_visual = QAction("Analisi Visiva", self)
+        if callable(get_section_icon):
+            action_visual.setIcon(get_section_icon("video_analysis", size=18))
+        action_visual.triggered.connect(
+            lambda: self._show_section("video_analysis")
+        )
+        view_menu.addAction(action_visual)
 
         view_menu.addSeparator()
 
@@ -1056,6 +1078,13 @@ class VolleyballScoutApp(QMainWindow):
             self.stats_view = PlaceholderWidget("Statistics")
         self.content_stack.addWidget(self.stats_view)
 
+        # 6. Analisi Visiva (frame-by-frame manual analysis)
+        if VideoAnalysisPanel:
+            self.video_analysis_panel = VideoAnalysisPanel()
+        else:
+            self.video_analysis_panel = PlaceholderWidget("Analisi Visiva")
+        self.content_stack.addWidget(self.video_analysis_panel)
+
     def _show_section(self, section_id: str):
         """Mostra una sezione specifica."""
         if section_id == "video_analisi":
@@ -1067,6 +1096,7 @@ class VolleyballScoutApp(QMainWindow):
             "roster": 2,
             "scout": 3,
             "stats": 4,
+            "video_analysis": 5,
         }
 
         if section_id in section_map:

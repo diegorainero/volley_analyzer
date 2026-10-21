@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -33,6 +35,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QProgressDialog,
     QRadioButton,
     QSizePolicy,
     QStackedWidget,
@@ -474,6 +477,9 @@ class ScoutPanel(QWidget):
         self.preferred_video_screen_index = self._load_video_screen_index()
         self.history_records = []
         self.timeouts_used = {"home": 0, "away": 0}
+        self._compilation_worker = None
+        self._compilation_progress = None
+        QApplication.instance().aboutToQuit.connect(self._stop_compilation_worker)
 
         # Sync video -> timestamp evento
         self.video_source_info = {}
@@ -758,6 +764,48 @@ class ScoutPanel(QWidget):
         self.action_sub_away.triggered.connect(
             lambda: self._register_substitution("away")
         )
+
+        self.set_actions_menu.addSeparator()
+        self.action_export_dvw = self.set_actions_menu.addAction(
+            "Esporta DVW (partita completa)"
+        )
+        self.action_export_dvw.triggered.connect(
+            lambda: self._export_dvw(None)
+        )
+        menu_export_skill = self.set_actions_menu.addMenu("Esporta per fondamentale")
+        for label, skill_letter in (
+            ("Servizio", "S"),
+            ("Ricezione", "R"),
+            ("Alzata", "E"),
+            ("Attacco", "A"),
+            ("Muro", "B"),
+            ("Difesa", "D"),
+            ("Free ball", "F"),
+        ):
+            action_skill = menu_export_skill.addAction(label)
+            action_skill.triggered.connect(
+                lambda _checked=False, letter=skill_letter: self._export_dvw([letter])
+            )
+
+        self.set_actions_menu.addSeparator()
+        self.menu_export_video_skill = self.set_actions_menu.addMenu(
+            "Esporta video per fondamentale"
+        )
+        for label, skill_letter in (
+            ("Servizio", "S"),
+            ("Ricezione", "R"),
+            ("Alzata", "E"),
+            ("Attacco", "A"),
+            ("Muro", "B"),
+            ("Difesa", "D"),
+            ("Free ball", "F"),
+        ):
+            action_video_skill = self.menu_export_video_skill.addAction(label)
+            action_video_skill.triggered.connect(
+                lambda _checked=False, letter=skill_letter: self._export_skill_video(
+                    letter
+                )
+            )
 
         self.btn_set_actions.setMenu(self.set_actions_menu)
 
@@ -3146,6 +3194,215 @@ class ScoutPanel(QWidget):
                     match.video_path = str(video_path)
         except Exception as e:
             print(f"⚠️ Errore salvataggio video_path match: {e}")
+
+    def _export_dvw(self, skills: list[str] | None = None):
+        # Esporta il DVW della partita corrente, completo o filtrato per fondamentale.
+        if self.db is None or not self.current_context:
+            return
+        match_id = self.current_context.get("match_id")
+        if not match_id:
+            return
+
+        if skills:
+            normalized = [s.strip().upper() for s in skills if s and s.strip()]
+        else:
+            normalized = []
+        if normalized:
+            default_name = f"partita_{'+'.join(normalized)}.dvw"
+        else:
+            default_name = "partita.dvw"
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Esporta DVW", default_name, "DataVolley (*.dvw)"
+        )
+        if not path:
+            return
+
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.exporters.datavolley import DataVolleyExporter
+
+                DataVolleyExporter(session).export(int(match_id), path, skills=normalized)
+            QMessageBox.information(self, "Esporta DVW", f"File salvato in:\n{path}")
+        except Exception as e:
+            QMessageBox.warning(
+                self, "Esporta DVW", f"Errore durante l'esportazione: {e}"
+            )
+            logger.exception("Errore esportazione DVW match %s", match_id)
+
+    def _export_skill_video(self, skill_letter: str):
+        # Crea un montaggio video con la finestra pre/post di ogni evento del fondamentale.
+        if self.db is None or not self.current_context:
+            return
+        match_id = self.current_context.get("match_id")
+        if not match_id:
+            return
+
+        label = {"S": "Servizio", "R": "Ricezione", "E": "Alzata", "A": "Attacco",
+                 "B": "Muro", "D": "Difesa", "F": "Free ball"}.get(
+            skill_letter, skill_letter
+        )
+
+        with self.db.session_scope() as session:
+            from volleyball_scout.core.models import Match, Player, ScoutEvent
+
+            match = session.query(Match).filter_by(id=int(match_id)).first()
+            match_video_path = match.video_path if match is not None else None
+            event_rows = (
+                session.query(ScoutEvent, Player.last_name)
+                .outerjoin(Player, ScoutEvent.player_id == Player.id)
+                .filter(
+                    ScoutEvent.match_id == match_id,
+                    ScoutEvent.skill == skill_letter,
+                    ScoutEvent.video_timestamp.isnot(None),
+                )
+                .order_by(ScoutEvent.video_timestamp)
+                .all()
+            )
+            rows = [
+                (
+                    float(ev.video_timestamp),
+                    ev.team_side,
+                    int(ev.player.number) if ev.player else None,
+                )
+                for ev, _last_name in event_rows
+            ]
+            anchors = [r[0] for r in rows]
+
+        if not match_video_path:
+            QMessageBox.information(
+                self, "Video fondamentale", "Nessun video impostato per la partita."
+            )
+            return
+        if not anchors:
+            QMessageBox.information(
+                self,
+                "Video fondamentale",
+                "Nessun evento sincronizzato per il fondamentale scelto.",
+            )
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Montaggio video — {label}")
+        form_layout = QVBoxLayout(dialog)
+        player_row = QHBoxLayout()
+        player_row.addWidget(QLabel("Giocatore:"))
+        player_combo = QComboBox()
+        player_combo.addItem("Tutti i giocatori", None)
+        player_last_names: dict[tuple[str, int], str | None] = {}
+        for ev, last_name in event_rows:
+            if ev.team_side is not None and ev.player is not None:
+                player_last_names.setdefault(
+                    (ev.team_side, int(ev.player.number)), last_name
+                )
+        for side, number in sorted(player_last_names):
+            base = f"Casa #{number}" if side == "a" else f"Ospiti #{number}"
+            last_name = player_last_names[(side, number)]
+            player_combo.addItem(f"{base} {last_name}".strip() if last_name else base, (side, number))
+        player_row.addWidget(player_combo)
+        form_layout.addLayout(player_row)
+        pre_row = QHBoxLayout()
+        pre_row.addWidget(QLabel("Pre (s):"))
+        pre_spin = QDoubleSpinBox()
+        pre_spin.setRange(0.5, 10.0)
+        pre_spin.setSingleStep(0.5)
+        pre_spin.setValue(3.0)
+        pre_row.addWidget(pre_spin)
+        form_layout.addLayout(pre_row)
+        post_row = QHBoxLayout()
+        post_row.addWidget(QLabel("Post (s):"))
+        post_spin = QDoubleSpinBox()
+        post_spin.setRange(0.5, 10.0)
+        post_spin.setSingleStep(0.5)
+        post_spin.setValue(3.0)
+        post_row.addWidget(post_spin)
+        form_layout.addLayout(post_row)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form_layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        pre = pre_spin.value()
+        post = post_spin.value()
+        selection = player_combo.currentData()
+        if selection is None:
+            rows_used = rows
+        else:
+            sel_side, sel_num = selection
+            rows_used = [r for r in rows if r[1] == sel_side and r[2] == sel_num]
+            if not rows_used:
+                QMessageBox.information(
+                    self,
+                    "Video fondamentale",
+                    "Nessun evento sincronizzato per il giocatore scelto.",
+                )
+                return
+        anchors = [r[0] for r in rows_used]
+
+        default_name = (
+            f"video_{skill_letter}.mp4"
+            if selection is None
+            else f"video_{skill_letter}_{sel_num}.mp4"
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Salva montaggio", default_name, "Video (*.mp4 *.avi)"
+        )
+        if not path:
+            return
+
+        from volleyball_scout.ui.video_compilation_worker import (
+            VideoCompilationWorker,
+        )
+
+        worker = VideoCompilationWorker(match_video_path, path, anchors, pre, post)
+        progress = QProgressDialog(
+            f"Creazione montaggio {label}...", "Annulla", 0, 100, self
+        )
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+
+        def _on_progress(done: int, total: int) -> None:
+            progress.setValue(int(done * 100 / total) if total else 0)
+
+        def _on_finished_ok() -> None:
+            self._compilation_worker = None
+            self._compilation_progress = None
+            progress.close()
+            QMessageBox.information(
+                self, "Video fondamentale", f"Montaggio creato:\n{path}"
+            )
+
+        def _on_cancelled() -> None:
+            self._compilation_worker = None
+            self._compilation_progress = None
+            progress.close()
+
+        def _on_failed(msg: str) -> None:
+            self._compilation_worker = None
+            self._compilation_progress = None
+            progress.close()
+            QMessageBox.warning(
+                self, "Video fondamentale", f"Errore montaggio:\n{msg}"
+            )
+
+        worker.progress.connect(_on_progress)
+        progress.canceled.connect(worker.request_stop)
+        worker.finished_ok.connect(_on_finished_ok)
+        worker.cancelled.connect(_on_cancelled)
+        worker.failed.connect(_on_failed)
+
+        self._compilation_worker = worker
+        self._compilation_progress = progress
+        worker.start()
+
+    def _stop_compilation_worker(self):
+        if self._compilation_worker is not None:
+            self._compilation_worker.request_stop()
+            self._compilation_worker.wait(3000)
 
     def set_video_source(self, source_info: dict | None):
         """Riceve info sorgente video dal player (file/webcam/ip)."""
@@ -5815,12 +6072,13 @@ class ScoutPanel(QWidget):
 
             parts = self._parse_history_text(text)
 
-            # Use structured record fields when available, fall back to parsed text
-            score_str = parts["score"]
+            # Prefer structured record fields; fall back to parsed text
             sh = record.get("score_home")
             sa = record.get("score_away")
-            if not score_str and sh is not None and sa is not None:
-                score_str = f"{sh}-{sa}"
+            if sh is not None and sa is not None:
+                score_str = f"{int(sh)}-{int(sa)}"
+            else:
+                score_str = parts["score"]
 
             set_str = parts["set_score"]
             sn = record.get("set_number")
@@ -5898,7 +6156,7 @@ class ScoutPanel(QWidget):
                 result["code"] = parts[-1].split(" -> ")[0].strip()
                 if " -> " in parts[-1]:
                     score_part = parts[-1].split(" -> ")[1]
-                    result["score"] = score_part.replace("-", "-")
+                    result["score"] = score_part
             elif len(parts) == 2:
                 result["code"] = parts[1]
             elif len(parts) == 1:
@@ -6499,6 +6757,8 @@ class ScoutPanel(QWidget):
             f"{self._format_elapsed()} | Punto {point_result['team_name']} -> {point_result['score_home']}-{point_result['score_away']}",
             event_id=event_id,
             kind=self.HISTORY_KIND_POINT,
+            score_home=point_result["score_home"],
+            score_away=point_result["score_away"],
         )
 
         self._refresh_view()
@@ -6889,8 +7149,8 @@ class ScoutPanel(QWidget):
 
                 set_record = self._ensure_set_record(session)
                 if set_record is not None:
-                    self.current_context["score_home"] = 0
-                    self.current_context["score_away"] = 0
+                    self.current_context["score_home"] = int(set_record.score_home or 0)
+                    self.current_context["score_away"] = int(set_record.score_away or 0)
                     self.timeouts_used = {"home": 0, "away": 0}
                     self.elapsed_seconds = int(set_record.duration or 0)
                     self.elapsed_seconds_exact = float(max(0, self.elapsed_seconds))
@@ -6907,6 +7167,7 @@ class ScoutPanel(QWidget):
                     current_set_num = int(self.current_context.get("set_number", 1) or 1)
                     self._history_target_index = None
                     prev_set_n = None
+                    last_set_score: tuple[int, int] | None = None
                     timeout_by_set: dict[int, dict[str, int]] = {}
                     for event in events:
                         set_n = event.match_set.set_number if event.match_set else 1
@@ -6954,6 +7215,12 @@ class ScoutPanel(QWidget):
                         )
                         sh = getattr(event, "score_home", None)
                         sa_attr = getattr(event, "score_away", None)
+                        if (
+                            set_n == current_set_num
+                            and sh is not None
+                            and sa_attr is not None
+                        ):
+                            last_set_score = (int(sh), int(sa_attr))
                         created = getattr(event, "created_at", None)
                         system_dt_str = created.strftime("%H:%M:%S") if created else None
                         self.history_records.append(
@@ -6978,6 +7245,14 @@ class ScoutPanel(QWidget):
                             self._history_target_index = len(self.history_records) - 1
 
             self._apply_history_filter(no_scroll=skip_scroll)
+
+            if (
+                self.current_context.get("score_home") == 0
+                and self.current_context.get("score_away") == 0
+                and last_set_score is not None
+            ):
+                self.current_context["score_home"] = last_set_score[0]
+                self.current_context["score_away"] = last_set_score[1]
 
         except Exception as e:
             print(f"⚠️ Errore caricamento stato set: {e}")

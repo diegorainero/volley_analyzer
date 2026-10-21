@@ -30,7 +30,7 @@ if __name__ == "__main__":
         sys.exit(scout_main() or 0)
     elif scelta == "0":
         print("\n👋 Arrivederci!\n")
-        sys.exit(0)·
+        sys.exit(0)
     else:
         print("\n❌ Scelta non valida.\n")
         sys.exit(1)

@@ -108,6 +108,8 @@ class DataVolleyImporter:
                     result["date"] = dt
                 except ValueError:
                     pass
+            if len(parts) > 3:
+                result["competition"] = parts[3].strip()
         return result
 
     def _parse_teams(self, sections: dict) -> dict:
@@ -659,7 +661,7 @@ class DataVolleyImporter:
             return {"kind": "point", "team_side": team_side}
 
         m_action = re.match(
-            r"(\d{1,2})([A-Z]{2})([#+!\-=/]?)",
+            r"(\d{1,2})([A-Z]{2})([#+!\-=/\*]?)",
             code_part,
         )
         if m_action:

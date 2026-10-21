@@ -134,6 +134,7 @@
 | [Video Source Integration](video/VIDEO_SOURCE_INTEGRATION.md) | Integrazione sorgenti |
 | [Video Sources](video/VIDEO_SOURCES.md) | Sorgenti video |
 | [Video Sources Index](video/VIDEO_SOURCES_INDEX.md) | Indice sorgenti |
+| [Video Analysis](video-analysis.md) | Analisi visiva frame-by-frame |
 
 ### 🔍 Detection
 | File | Descrizione |
