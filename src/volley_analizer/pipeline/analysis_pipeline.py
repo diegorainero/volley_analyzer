@@ -8,11 +8,15 @@ import cv2
 import numpy as np
 
 from ..core.analytics import AnalyticsEngine
-from ..core.config import AppConfig
+from ..core.config import DEFAULT_FIELD_POINTS, AppConfig
 from ..core.detector import PlayerDetector
 from ..core.field_mapper import FieldMapper
 from ..core.smoothed_tracker import SmoothedTracker
 from ..core.video_processor import VideoProcessor
+
+COURT_MODEL_PATH = Path("models") / "court_keypoints.pt"
+COURT_AUTO_DETECT_FRAMES = 5
+COURT_AUTO_DETECT_MIN_SUCCESS = 3
 
 
 @dataclass(slots=True)
@@ -71,7 +75,19 @@ class VolleyballAnalysisPipeline:
 
         print("[INFO] Tracking abilitato: DeepSORT (deep_sort_realtime)")
         self.tracker = DeepSortTracker()
-        calibration_points = config.field_points or AppConfig().load_field_points()
+        calibration_points, calibration_source = self._resolve_calibration_points(config)
+        if calibration_source == "auto":
+            print(
+                "[INFO] Punti campo: rilevati automaticamente con "
+                f"{COURT_MODEL_PATH}"
+            )
+        elif calibration_source == "manual":
+            print("[INFO] Punti campo: calibrazione salvata")
+        elif calibration_source == "default":
+            print(
+                "[WARN] Campo non rilevato: uso punti di default, "
+                "impostalo manualmente"
+            )
         num_fields = config.num_fields or AppConfig().load_num_fields()
         self.mapper = FieldMapper(src_points=calibration_points, num_fields=num_fields)
         self.analytics = AnalyticsEngine()
@@ -107,6 +123,83 @@ class VolleyballAnalysisPipeline:
                 self.field_roi = None
         except Exception:
             self.field_roi = None
+
+    def _resolve_calibration_points(
+        self, config: PipelineConfig
+    ) -> tuple[list[list[float]], str]:
+        """Resolve field calibration points without ever raising.
+
+        Priority: (a) explicit config.field_points, (b) manual calibration
+        saved by the UI, (c) auto-detection with the trained court model if
+        present, (d) DEFAULT_FIELD_POINTS (with a warning).
+        """
+        # (a) explicit / manual points passed by the caller
+        if config.field_points:
+            return [list(p) for p in config.field_points], "manual"
+
+        # (b) manual calibration saved from the UI (pixel-precise: beats
+        # auto-detection, which carries a 30-50 px bias)
+        try:
+            saved = AppConfig().load_saved_field_points()
+            if saved:
+                return saved, "manual"
+        except Exception as exc:
+            print(f"[WARN] Calibrazione salvata non leggibile: {exc}")
+
+        # (c) auto-detection with the trained court keypoint model
+        if COURT_MODEL_PATH.exists():
+            try:
+                # Lazy import: the module already guards the ultralytics import.
+                from ..core.court_ai import auto_detect_field_points
+
+                points, successes = auto_detect_field_points(
+                    config.video_path, str(COURT_MODEL_PATH), COURT_AUTO_DETECT_FRAMES
+                )
+                if successes >= COURT_AUTO_DETECT_MIN_SUCCESS and points:
+                    print(
+                        f"[INFO] Campo rilevato automaticamente "
+                        f"(fiducia {successes}/{COURT_AUTO_DETECT_FRAMES} frame)"
+                    )
+                    return points, "auto"
+                print(
+                    f"[INFO] Campo non rilevato automaticamente "
+                    f"({successes}/{COURT_AUTO_DETECT_FRAMES} frame validi)"
+                )
+            except Exception as exc:
+                print(f"[WARN] Rilevamento campo automatico non riuscito: {exc}")
+
+        # (d) defaults
+        print("[WARN] Campo non rilevato: uso punti di default")
+        return [list(p) for p in DEFAULT_FIELD_POINTS], "default"
+
+    def _collect_court_detections(
+        self, video_path: str | int, model_path: str
+    ) -> list[list[list[float]]]:
+        """Collect raw 4-keypoint detections (helper for tests/overrides)."""
+        import cv2
+
+        from ..core.court_ai import CourtKeypointDetector, _video_frame_indices
+
+        detections: list[list[list[float]]] = []
+        detector = CourtKeypointDetector(model_path)
+        cap = cv2.VideoCapture(video_path)
+        if not cap.isOpened():
+            return detections
+        try:
+            for idx in _video_frame_indices(cap, COURT_AUTO_DETECT_FRAMES):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
+                ret, frame = cap.read()
+                if not ret or frame is None:
+                    continue
+                try:
+                    points = detector.detect_field_points(frame)
+                except Exception:
+                    continue
+                if points and len(points) == 4:
+                    detections.append(points)
+        finally:
+            cap.release()
+        return detections
 
     def run(
         self, progress_callback: Callable[[dict], None] | None = None

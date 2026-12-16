@@ -8,14 +8,14 @@ alembic==1.14.0           # Migrazioni database
 # UI Desktop cross-platform
 PyQt6==6.7.1              # Framework UI (Windows / macOS / Linux)
 PyQt6-Qt6==6.7.1
-PyQt6-sip==13.8.0
+PyQt6-sip>=13.13.0
 
 # Video
 python-vlc==3.0.21203     # Binding VLC media player (sync video)
 opencv-python==4.10.0.84  # Analisi frame video
 
 # Database cloud
-psycopg2-binary==2.9.10   # Driver PostgreSQL
+psycopg2-binary>=2.9.13   # Driver PostgreSQL
 
 # Export / Import
 openpyxl==3.1.5           # Export statistiche Excel
@@ -37,3 +37,7 @@ deep_sort_realtime        # Tracking
 # Dev / Test
 pytest==8.3.4
 pytest-qt==4.4.0
+yt-dlp
+scikit-learn
+# setuptools>=81 breaks the current build tooling
+setuptools<81

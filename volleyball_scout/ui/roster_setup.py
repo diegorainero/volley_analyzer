@@ -749,12 +749,24 @@ class RosterSetupWidget(QWidget):
                 home_name = match.home_team.name if match.home_team else "Casa"
                 away_name = match.away_team.name if match.away_team else "Ospiti"
 
+                live_state = None
+                if set_row is not None and getattr(set_row, "live_state", None):
+                    import json
+
+                    try:
+                        parsed = json.loads(set_row.live_state)
+                        if isinstance(parsed, dict):
+                            live_state = parsed
+                    except (ValueError, TypeError):
+                        live_state = None
+
                 status = str(getattr(match, "status", "draft") or "draft")
                 payload = {
                     "match_id": int(match.id),
                     "set_number": int(target_set_number),
                     "score_home": int(set_row.score_home or 0) if set_row else 0,
                     "score_away": int(set_row.score_away or 0) if set_row else 0,
+                    "live_state": live_state,
                     "video_offset_seconds": float(match.video_offset or 0.0),
                     "video_path": match.video_path,
                     "game_method": str(

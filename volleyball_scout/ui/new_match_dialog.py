@@ -14,12 +14,51 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QDialogButtonBox,
     QMessageBox,
     QPushButton,
     QStyle,
     QTextEdit,
     QVBoxLayout,
 )
+
+
+class _QuickTeamDialog(QDialog):
+    """Creazione rapida squadra: nome + categoria."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Nuova Squadra")
+        self.setMinimumWidth(360)
+        self.team_data: dict | None = None
+
+        v = QVBoxLayout(self)
+        form = QFormLayout()
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("es. Volley Milano")
+        self.category_edit = QLineEdit()
+        self.category_edit.setPlaceholderText("es. Serie A3 (opzionale)")
+        form.addRow("Nome squadra:", self.name_edit)
+        form.addRow("Categoria:", self.category_edit)
+        v.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self._on_accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+
+    def _on_accept(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Nuova Squadra", "Inserisci il nome della squadra.")
+            return
+        self.team_data = {
+            "name": name,
+            "category": self.category_edit.text().strip() or None,
+        }
+        self.accept()
 
 
 class NewMatchDialog(QDialog):
@@ -57,6 +96,55 @@ class NewMatchDialog(QDialog):
             print(f"⚠️ Error loading teams: {e}")
             self.teams = []
 
+    def _on_quick_new_team(self):
+        """Crea una squadra al volo e ricarica le combo mantenendo le selezioni."""
+        dialog = _QuickTeamDialog(self)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.team_data:
+            return
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Team
+
+                team = Team(
+                    name=dialog.team_data["name"],
+                    category=dialog.team_data["category"],
+                )
+                session.add(team)
+                session.flush()
+                new_team_id = int(team.id)
+
+            # Ricarica squadre e ripopola le combo preservando la selezione
+            self._load_teams()
+            for combo in (self.combo_home, self.combo_away):
+                current = combo.currentData()
+                self._repopulate_combo(combo)
+                idx = combo.findData(current)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            # Se la combo era sul placeholder, seleziona la nuova squadra
+            for combo in (self.combo_home, self.combo_away):
+                if combo.currentData() == -1 or combo.currentData() is None:
+                    idx = combo.findData(new_team_id)
+                    if idx >= 0:
+                        combo.setCurrentIndex(idx)
+        except Exception as e:
+            QMessageBox.critical(
+                self, "Errore", f"Impossibile creare la squadra: {e}"
+            )
+
+    def _repopulate_combo(self, combo: QComboBox):
+        """Ripopola una combo squadre con l'elenco aggiornato."""
+        current = combo.currentData()
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("-- Seleziona squadra --", -1)
+        for team in self.teams:
+            combo.addItem(team["name"], team["id"])
+        combo.blockSignals(False)
+        idx = combo.findData(current)
+        if idx >= 0:
+            combo.setCurrentIndex(idx)
+
     def _setup_ui(self):
         """Costruisce l'interfaccia del dialog"""
         layout = QVBoxLayout(self)
@@ -81,7 +169,13 @@ class NewMatchDialog(QDialog):
         self.combo_home.addItem("-- Seleziona squadra --", -1)
         for team in self.teams:
             self.combo_home.addItem(team["name"], team["id"])
-        form_layout.addRow(label_home, self.combo_home)
+        home_row = QHBoxLayout()
+        home_row.addWidget(self.combo_home, 1)
+        btn_new_home = QPushButton("Nuova…")
+        btn_new_home.setToolTip("Crea una nuova squadra")
+        btn_new_home.clicked.connect(self._on_quick_new_team)
+        home_row.addWidget(btn_new_home)
+        form_layout.addRow(label_home, home_row)
 
         # Team B (Away)
         label_away = QLabel("Squadra B (Away):")
@@ -89,7 +183,13 @@ class NewMatchDialog(QDialog):
         self.combo_away.addItem("-- Seleziona squadra --", -1)
         for team in self.teams:
             self.combo_away.addItem(team["name"], team["id"])
-        form_layout.addRow(label_away, self.combo_away)
+        away_row = QHBoxLayout()
+        away_row.addWidget(self.combo_away, 1)
+        btn_new_away = QPushButton("Nuova…")
+        btn_new_away.setToolTip("Crea una nuova squadra")
+        btn_new_away.clicked.connect(self._on_quick_new_team)
+        away_row.addWidget(btn_new_away)
+        form_layout.addRow(label_away, away_row)
 
         # Data/Ora
         label_date = QLabel("Data e Ora:")

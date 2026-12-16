@@ -194,6 +194,7 @@ class MatchSet(Base):
     winner = Column(String(10))  # "home" | "away"
     home_lineup = Column(Text, default=None)  # JSON: {"P1":"8","P2":"20",...}
     away_lineup = Column(Text, default=None)  # JSON: {"P1":"88","P2":"22",...}
+    live_state = Column(Text)  # JSON: autosave stato live (cronometro, punteggio...)
 
     match = relationship("Match", back_populates="sets")
     events = relationship("ScoutEvent", back_populates="match_set")

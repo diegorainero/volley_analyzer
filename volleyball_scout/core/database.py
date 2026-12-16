@@ -86,10 +86,12 @@ class DatabaseManager:
         """Esegue le migrazioni dello schema per colonne aggiunte in versioni successive."""
         migrations = [
             "ALTER TABLE scout_events ADD COLUMN rotation INTEGER DEFAULT 1",
+            "ALTER TABLE scout_events ADD COLUMN combo_type TEXT",
             "ALTER TABLE match_sets ADD COLUMN home_lineup TEXT DEFAULT NULL",
             "ALTER TABLE match_sets ADD COLUMN away_lineup TEXT DEFAULT NULL",
             "ALTER TABLE match_sets ADD COLUMN timeout_home INTEGER DEFAULT 0",
             "ALTER TABLE match_sets ADD COLUMN timeout_away INTEGER DEFAULT 0",
+            "ALTER TABLE match_sets ADD COLUMN live_state TEXT",
         ]
         with self.engine.connect() as conn:
             for sql in migrations:

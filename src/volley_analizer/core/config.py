@@ -21,6 +21,24 @@ class AppConfig:
             return DEFAULT_FIELD_POINTS
         return [[float(x), float(y)] for x, y in points]
 
+    def load_saved_field_points(self) -> list[list[float]] | None:
+        """Return the manually saved field points, or None when absent/invalid.
+
+        Unlike :meth:`load_field_points`, this never falls back to
+        DEFAULT_FIELD_POINTS: callers use it to tell a real saved calibration
+        apart from the built-in defaults.
+        """
+        if not self.path.exists():
+            return None
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            points = data.get("field_points")
+            if not isinstance(points, list) or len(points) != 4:
+                return None
+            return [[float(x), float(y)] for x, y in points]
+        except (ValueError, TypeError):
+            return None
+
     def load_num_fields(self) -> int:
         """Carica il numero di campi salvato (default 1)."""
         if not self.path.exists():

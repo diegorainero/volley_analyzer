@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, QRectF, QPointF, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QPoint, QRectF, QPointF, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -9,6 +9,7 @@ from PyQt6.QtGui import (
     QMouseEvent,
     QPainter,
     QPen,
+    QPolygonF,
 )
 from PyQt6.QtWidgets import (
     QApplication,
@@ -56,6 +57,7 @@ class _DragLabel(QLabel):
     def __init__(self, text: str, color: str = theme.LIBERO_BG, parent=None):
         super().__init__(parent)
         self._drag_color = color
+        self._press_global: QPoint | None = None
         self.setText(text)
         self.setFixedSize(40, 40)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -74,19 +76,29 @@ class _DragLabel(QLabel):
 
     def mousePressEvent(self, event: QMouseEvent):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_global = event.globalPosition().toPoint()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         parent = self.parent()
-        if parent and hasattr(parent, '_handle_libero_drop'):
+        if parent and hasattr(parent, '_handle_libero_release'):
+            press = self._press_global
+            self._press_global = None
+            parent._handle_libero_release(
+                self, event.globalPosition().toPoint(), press
+            )
+        elif parent and hasattr(parent, '_handle_libero_drop'):
             parent._handle_libero_drop(self, event.globalPosition().toPoint())
 
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         # Doppio-click sul pallino del libero: rimanda il sostituto in campo
         if event.button() == Qt.MouseButton.LeftButton:
             self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._press_global = None
             parent = self.parent()
+            if parent and hasattr(parent, '_cancel_libero_click'):
+                parent._cancel_libero_click()
             if parent and hasattr(parent, '_request_libero_revert'):
                 parent._request_libero_revert()
                 return
@@ -97,6 +109,11 @@ class PaintedCourt(QWidget):
     cellClicked = pyqtSignal(str, str, str, float, float)
     liberoDropped = pyqtSignal(str, str, str, str)
     liberoRevertRequested = pyqtSignal(str)
+
+    # Strict hit-test radius around a cell center (no nearest-cell snapping)
+    HIT_RADIUS = 22.0
+    # Half the painted reception chip size: hit radius around payload chips
+    RECEPTION_CHIP_RADIUS = 14.0
 
     def __init__(self, side: str = "home", parent=None):
         super().__init__(parent)
@@ -112,10 +129,22 @@ class PaintedCourt(QWidget):
         self._active_player: str | None = None
         self._timeout_used: int = 0
         self._timeout_limit: int = 2
+        self._movement_start: str | None = None
+        self._movement_end: str | None = None
+        self._movement_label: str | None = None
 
         self._drag_label: _DragLabel | None = None
         self._flash_pos: str | None = None
         self._timeout_flash: bool = False
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setSingleShot(True)
+        self._flash_timer.timeout.connect(self._clear_flash)
+
+        # Click on the libero chip (deferred so a double click can cancel it)
+        self._libero_pending_click: QPoint | None = None
+        self._libero_click_timer = QTimer(self)
+        self._libero_click_timer.setSingleShot(True)
+        self._libero_click_timer.timeout.connect(self._emit_libero_click)
 
         self.setMinimumSize(140, 160)
         self.setSizePolicy(
@@ -143,6 +172,10 @@ class PaintedCourt(QWidget):
         self._active_player = self._clean(replaced_player)
         self._timeout_used = int(timeout_used)
         self._timeout_limit = max(1, int(timeout_limit))
+        # Stale reception styling must not survive a lineup update: callers
+        # re-apply reception positions afterwards (_refresh_view does).
+        self._reception_positions = None
+        self._hover_pos = None
         self._update_libero_label()
         self.update()
 
@@ -157,8 +190,10 @@ class PaintedCourt(QWidget):
     def flash_position(self, pos_code: str):
         self._flash_pos = pos_code
         self.update()
-        from PyQt6.QtCore import QTimer
-        QTimer.singleShot(1000, self._clear_flash)
+        # Rearm the same timer: rapid consecutive flashes must not turn off
+        # the current one prematurely.
+        self._flash_timer.stop()
+        self._flash_timer.start(1000)
 
     def _clear_flash(self):
         self._flash_pos = None
@@ -186,6 +221,8 @@ class PaintedCourt(QWidget):
 
     def set_reception_positions(self, positions: dict | None):
         self._reception_positions = positions
+        # Keep the libero drag chip glued to its painted position
+        self._update_libero_label()
         self.update()
 
     def set_libero_number(self, number: str | None):
@@ -197,6 +234,16 @@ class PaintedCourt(QWidget):
 
     def clear_highlights(self):
         self.clear_highlight()
+
+    def set_movement(self, start_zone, end_zone, label: str | None = None):
+        """Mostra il movimento dell'evento selezionato (zone 1-6)."""
+        self._movement_start = self._clean(start_zone)
+        self._movement_end = self._clean(end_zone)
+        self._movement_label = self._clean(label)
+        self.update()
+
+    def clear_movement(self):
+        self.set_movement(None, None, None)
 
     # ---- Internal helpers ----
 
@@ -210,6 +257,11 @@ class PaintedCourt(QWidget):
     def _zone_for_pos(self, pos_code: str) -> str:
         return pos_code.replace("P", "")
 
+    def _zone_center(self, zone: str) -> QPointF | None:
+        if zone not in ("1", "2", "3", "4", "5", "6"):
+            return None
+        return self._cell_center(f"P{zone}")
+
     def _draw_rect(self) -> QRectF:
         m = 4
         return QRectF(m, m, self.width() - 2 * m, self.height() - 2 * m)
@@ -222,15 +274,87 @@ class PaintedCourt(QWidget):
         dr = self._draw_rect()
         return QPointF(dr.x() + nx * dr.width(), dr.y() + ny * dr.height())
 
+    def _reception_chip_targets(self) -> list[tuple[str, QPointF]]:
+        """Chip centers as painted, mapped back to their rotation cell.
+
+        While the reception payload is shown, players are drawn at payload
+        coordinates (already normalized/mirrored by the caller), NOT on the
+        grid: clicks and hover must resolve the VISIBLE chip, not the cell
+        underneath it. Reuses exactly the mapping `_draw_reception` uses.
+        """
+        if not self._reception_positions:
+            return []
+        dr = self._draw_rect()
+        targets: list[tuple[str, QPointF]] = []
+        placed: set[str] = set()
+        for key, xy in self._reception_positions.items():
+            num = self._clean(key)
+            if num is None:
+                continue
+            try:
+                nx = min(1.0, max(0.0, float(xy[0])))
+                ny = min(1.0, max(0.0, float(xy[1])))
+            except (TypeError, ValueError, IndexError):
+                continue
+            placed.add(num)
+            pos_code = self._find_pos_code_for_player(num)
+            if pos_code is None:
+                continue
+            targets.append(
+                (
+                    pos_code,
+                    QPointF(dr.x() + nx * dr.width(), dr.y() + ny * dr.height()),
+                )
+            )
+        # Players missing from the payload stay (and are hit-testable) on
+        # their rotation cell, exactly as painted.
+        for pos_code in POSITION_ORDER:
+            num = self._clean(self._lineup.get(pos_code))
+            if num is None or num in placed:
+                continue
+            center = self._cell_center(pos_code)
+            if center is not None:
+                targets.append((pos_code, center))
+        return targets
+
+    def _chip_center_for_pos(self, pos_code: str) -> QPointF | None:
+        """Center of the visible chip that currently resolves to pos_code."""
+        for code, center in self._reception_chip_targets():
+            if code == pos_code:
+                return center
+        return None
+
     def _find_pos_at(self, pos: QPointF) -> str | None:
+        # 0) Reception mode: resolve the chip actually drawn (the payload has
+        #    moved players off their rotation cells) before any grid geometry.
+        chips = self._reception_chip_targets()
+        if chips:
+            r_chip = self.RECEPTION_CHIP_RADIUS
+            for pos_code, center in chips:
+                dx = pos.x() - center.x()
+                dy = pos.y() - center.y()
+                if dx * dx + dy * dy <= r_chip * r_chip:
+                    return pos_code
+            # Nearest chip within the generous hit radius
+            best_pos = None
+            best_dist = None
+            for pos_code, center in chips:
+                dist = (pos.x() - center.x()) ** 2 + (pos.y() - center.y()) ** 2
+                if best_dist is None or dist < best_dist:
+                    best_dist = dist
+                    best_pos = pos_code
+            if best_pos is not None and best_dist <= self.HIT_RADIUS * self.HIT_RADIUS:
+                return best_pos
+
         # 1) Hit diretto entro il raggio del pallino
+        r = self.HIT_RADIUS
         for pos_code in POSITION_ORDER:
             center = self._cell_center(pos_code)
             if center is None:
                 continue
             dx = pos.x() - center.x()
             dy = pos.y() - center.y()
-            if dx * dx + dy * dy <= 22 * 22:
+            if dx * dx + dy * dy <= r * r:
                 return pos_code
 
         # 2) Fallback: click altrove sul campo -> cella più vicina
@@ -262,7 +386,6 @@ class PaintedCourt(QWidget):
         if self._libero_number:
             if self._drag_label is None:
                 self._drag_label = _DragLabel(self._libero_number, parent=self)
-                self._drag_label.show()
             else:
                 self._drag_label.setText(self._libero_number)
             if self._active_player:
@@ -277,12 +400,20 @@ class PaintedCourt(QWidget):
                     "Trascina su un giocatore per sostituirlo"
                 )
             pos_code = self._find_pos_code_for_player(self._libero_number)
-            if pos_code:
+            center = (
+                self._chip_center_for_pos(pos_code) if pos_code is not None else None
+            )
+            if center is None and pos_code is not None:
                 center = self._cell_center(pos_code)
-                if center:
-                    self._drag_label.move(
-                        int(center.x() - 20), int(center.y() - 20)
-                    )
+            if center:
+                self._drag_label.move(
+                    int(center.x() - 20), int(center.y() - 20)
+                )
+                self._drag_label.show()
+            else:
+                # Libero not in the lineup (e.g. on the bench): do not leave
+                # the chip floating at the widget origin.
+                self._drag_label.hide()
         else:
             if self._drag_label:
                 self._drag_label.hide()
@@ -294,6 +425,43 @@ class PaintedCourt(QWidget):
             player_num = self._clean(self._lineup.get(pos_code))
             if player_num and player_num != self._libero_number:
                 self.liberoDropped.emit(self._side, pos_code, player_num, self._libero_number)
+
+    def _handle_libero_release(self, label: _DragLabel, global_pos, press_global):
+        """Release on the libero chip: a drag swaps players, a click selects."""
+        moved = (
+            press_global is not None
+            and (global_pos - press_global).manhattanLength() > 8
+        )
+        if moved:
+            self._cancel_libero_click()
+            self._handle_libero_drop(label, global_pos)
+            return
+        # Click in place: defer the court-click emission so a double click
+        # keeps the revert gesture exclusive.
+        self._libero_pending_click = global_pos
+        app = QApplication.instance()
+        interval = app.doubleClickInterval() if app is not None else 400
+        self._libero_click_timer.start(max(100, int(interval)))
+
+    def _cancel_libero_click(self):
+        self._libero_pending_click = None
+        self._libero_click_timer.stop()
+
+    def _emit_libero_click(self):
+        pending = self._libero_pending_click
+        self._libero_pending_click = None
+        if pending is None or not self._clickable or not self._libero_number:
+            return
+        local = self.mapFromGlobal(pending)
+        pos_code = self._find_pos_at(QPointF(local))
+        if pos_code is None:
+            return
+        if self._clean(self._lineup.get(pos_code)) != self._libero_number:
+            return
+        zone = self._zone_for_pos(pos_code)
+        self.cellClicked.emit(
+            self._side, pos_code, zone, float(local.x()), float(local.y())
+        )
 
     def _request_libero_revert(self):
         # Rimanda in campo il giocatore sostituito dal libero
@@ -367,6 +535,9 @@ class PaintedCourt(QWidget):
         if self._timeout_flash:
             self._draw_timeout_flash(p)
 
+        if self._movement_start:
+            self._draw_movement(p)
+
         p.end()
 
     def _draw_background(self, p: QPainter):
@@ -404,6 +575,10 @@ class PaintedCourt(QWidget):
         )
 
     def _draw_positions(self, p: QPainter):
+        # No lineup (e.g. imported opponent without roster): paint nothing,
+        # the bare court background stays visible.
+        if not self._lineup:
+            return
         for pos_code in POSITION_ORDER:
             center = self._cell_center(pos_code)
             if center is None:
@@ -500,44 +675,135 @@ class PaintedCourt(QWidget):
         p.drawText(chip_rect, Qt.AlignmentFlag.AlignCenter, str(self._active_player))
 
     def _draw_reception(self, p: QPainter):
+        payload = self._reception_positions or {}
+        dr = self._draw_rect()
+        placed: set[str] = set()
+
+        chip_targets = self._reception_chip_targets()
+        chip_codes = {pos_code for pos_code, _ in chip_targets}
+
+        # Flash ring stays on the standard grid; the hover ring follows the
+        # visible chips below: clicks resolve chips, not the cell underneath.
         for pos_code in POSITION_ORDER:
             center = self._cell_center(pos_code)
             if center is None:
                 continue
+            if (
+                self._clickable
+                and pos_code == self._hover_pos
+                and pos_code not in chip_codes
+            ):
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(theme.ACCENT), 2))
+                p.drawEllipse(center, 18, 18)
+            if pos_code == self._flash_pos:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(theme.FLASH_RING), 2))
+                p.drawEllipse(center, 17, 17)
 
-            player_num = self._clean(self._lineup.get(pos_code))
+        # Players placed by the reception payload (normalized 0..1 court space)
+        for key, xy in payload.items():
+            num = self._clean(key)
+            if num is None:
+                continue
+            try:
+                nx = min(1.0, max(0.0, float(xy[0])))
+                ny = min(1.0, max(0.0, float(xy[1])))
+            except (TypeError, ValueError, IndexError):
+                continue
+            center = QPointF(dr.x() + nx * dr.width(), dr.y() + ny * dr.height())
+            placed.add(num)
+            self._draw_reception_player(p, num, center)
 
-            radius = 14
+        # Players missing from the payload stay on their rotation cell
+        for pos_code in POSITION_ORDER:
+            num = self._clean(self._lineup.get(pos_code))
+            if num is None or num in placed:
+                continue
+            center = self._cell_center(pos_code)
+            if center is not None:
+                self._draw_reception_player(p, num, center)
+
+        # Hover ring follows the visible chip (hover resolves like clicks)
+        if self._clickable and self._hover_pos is not None:
+            for pos_code, center in chip_targets:
+                if pos_code == self._hover_pos:
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.setPen(QPen(QColor(theme.ACCENT), 2))
+                    p.drawEllipse(
+                        center,
+                        self.RECEPTION_CHIP_RADIUS + 2,
+                        self.RECEPTION_CHIP_RADIUS + 2,
+                    )
+
+        # Zone labels for the clickable rotation grid
+        f_small = QFont("Segoe UI", 5)
+        p.setFont(f_small)
+        p.setPen(QColor(theme.COURT_ZONE_LABEL))
+        for pos_code in POSITION_ORDER:
+            center = self._cell_center(pos_code)
+            if center is None:
+                continue
+            p.drawText(
+                QRectF(center.x() - 16, center.y() + 18, 32, 10),
+                Qt.AlignmentFlag.AlignCenter,
+                f"Z{self._zone_for_pos(pos_code)}",
+            )
+
+    def _draw_reception_player(self, p: QPainter, number: str, center: QPointF):
+        """Renders one player during reception, keeping libero/setter/highlight cues."""
+        radius = self.RECEPTION_CHIP_RADIUS
+        is_libero = self._libero_number is not None and number == self._libero_number
+        is_highlighted = (
+            self._highlight_number is not None and number == self._highlight_number
+        )
+        is_setter = self._setter_number is not None and number == self._setter_number
+
+        if is_libero:
+            bg = QColor(theme.LIBERO_BG)
+            border = QPen(QColor(theme.LIBERO_BORDER), 2)
+        elif is_highlighted:
+            bg = QColor(theme.HIGHLIGHT_BG)
+            border = QPen(QColor(theme.HIGHLIGHT_BORDER), 2)
+        else:
             bg = QColor("#0B1E36")
             border = QPen(QColor(theme.ACCENT), 2)
+        if is_setter and not is_libero:
+            border = QPen(QColor(theme.SETTER_BORDER), 2)
 
-            p.setBrush(QBrush(bg))
-            p.setPen(border)
-            p.drawEllipse(center, radius, radius)
+        p.setBrush(QBrush(bg))
+        p.setPen(border)
+        p.drawEllipse(center, radius, radius)
 
-            display = player_num or "-"
-            f = QFont("Segoe UI", 7, QFont.Weight.Bold)
-            p.setFont(f)
-            p.setPen(QColor(theme.TEXT))
-            p.drawText(
-                QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
-                Qt.AlignmentFlag.AlignCenter,
-                display,
-            )
+        display = f"{number}P" if is_setter else number
+        f = QFont("Segoe UI", 7, QFont.Weight.Bold)
+        p.setFont(f)
+        p.setPen(QColor(theme.TEXT))
+        p.drawText(
+            QRectF(center.x() - radius, center.y() - radius, radius * 2, radius * 2),
+            Qt.AlignmentFlag.AlignCenter,
+            display,
+        )
+
+        if is_libero and self._active_player:
+            self._draw_replaced_chip(p, center, radius)
 
     def _draw_serve_indicator(self, p: QPainter):
         p1_center = self._cell_center("P1")
         if p1_center is None:
             return
+        # Offset left so the ball never overlaps the replaced-player chip
+        # anchored on the P1 ball.
+        ball_c = QPointF(p1_center.x() - 16, p1_center.y() - 26)
         ball_color = QColor("#FCD34D")
         p.setBrush(QBrush(ball_color))
         p.setPen(QPen(QColor("#B45309"), 1))
-        p.drawEllipse(QPointF(p1_center.x(), p1_center.y() - 26), 7, 7)
+        p.drawEllipse(ball_c, 7, 7)
         f = QFont("Segoe UI", 6, QFont.Weight.Bold)
         p.setFont(f)
         p.setPen(QColor("#7C2D12"))
         p.drawText(
-            QRectF(p1_center.x() - 7, p1_center.y() - 33, 14, 14),
+            QRectF(ball_c.x() - 7, ball_c.y() - 7, 14, 14),
             Qt.AlignmentFlag.AlignCenter,
             "S",
         )
@@ -582,6 +848,72 @@ class PaintedCourt(QWidget):
             Qt.AlignmentFlag.AlignCenter,
             "TIME OUT",
         )
+
+    def _draw_movement(self, p: QPainter):
+        """Evidenzia partenza e direzione dell'evento selezionato in cronologia."""
+        start = self._zone_center(self._movement_start)
+        if start is None:
+            return
+
+        accent = QColor(theme.ACCENT)
+        fill = QColor(accent)
+        fill.setAlpha(70)
+
+        radius = 14.0
+        p.setBrush(QBrush(fill))
+        p.setPen(QPen(accent, 2))
+        p.drawEllipse(start, radius, radius)
+
+        end = self._zone_center(self._movement_end) if self._movement_end else None
+        if end is None:
+            # Direzione sconosciuta: freccia verso la rete, accorciata al 70%
+            court = self._draw_rect().adjusted(6.0, 6.0, -6.0, -6.0)
+            net_x = court.right() if self._side == "home" else court.left()
+            end = QPointF(
+                start.x() + (net_x - start.x()) * 0.7,
+                start.y(),
+            )
+        self._draw_movement_arrow(p, start, end, accent)
+
+        if self._movement_label:
+            self._draw_movement_label(p, start, radius)
+
+    @staticmethod
+    def _draw_movement_arrow(p: QPainter, start: QPointF, end: QPointF, color: QColor):
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        length = (dx * dx + dy * dy) ** 0.5
+        if length < 2.0:
+            return
+        ux, uy = dx / length, dy / length
+        head_len, head_w = 9.0, 7.0
+        base = QPointF(end.x() - ux * head_len, end.y() - uy * head_len)
+        p.setBrush(QBrush(color))
+        p.setPen(QPen(color, 2))
+        p.drawLine(start, base)
+        left = QPointF(base.x() - uy * head_w / 2.0, base.y() + ux * head_w / 2.0)
+        right = QPointF(base.x() + uy * head_w / 2.0, base.y() - ux * head_w / 2.0)
+        p.drawPolygon(QPolygonF([end, left, right]))
+
+    def _draw_movement_label(self, p: QPainter, start: QPointF, radius: float):
+        # Chip sopra il cerchio, per non coprire le maglie dei giocatori
+        f = QFont("Segoe UI", 6, QFont.Weight.Bold)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        text = self._movement_label
+        tw = fm.horizontalAdvance(text) + 8.0
+        th = fm.height() + 3.0
+        rect = QRectF(
+            start.x() - tw / 2.0,
+            start.y() - radius - th - 6.0,
+            tw,
+            th,
+        )
+        p.setBrush(QBrush(QColor(theme.ACCENT_DEEP)))
+        p.setPen(QPen(QColor(theme.ACCENT), 1))
+        p.drawRoundedRect(rect, 4, 4)
+        p.setPen(QColor(theme.ACCENT_TEXT))
+        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
 
     def sizeHint(self):
         return QSize(180, 220)

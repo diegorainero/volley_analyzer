@@ -16,3 +16,12 @@ dist/
 *.spec
 .build_entry.py
 .codex
+# Large sample media, not tracked
+demo/
+downloads/
+
+# ML training data, datasets and artifacts (kept local, not tracked)
+colab/
+data/
+runs/
+/*.pt

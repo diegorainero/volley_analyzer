@@ -4,12 +4,13 @@ import re
 # Codici DataVolley a due lettere mappati a codici interni singoli
 DV_CODE_MAP = {
     "SQ": "S", "RQ": "R", "SE": "E",
-    "AH": "A", "AU": "A", "AM": "A", "AQ": "A", "AO": "A", "TT": "A",
-    "BH": "B", "BM": "B", "BO": "B", "BD": "B",
-    "DH": "D",
-    "FU": "F", "FH": "F",
-    "EH": "E", "EU": "E", "EQ": "E", "EO": "E", "EM": "E", "EP": "E",
+    "AH": "A", "AU": "A", "AM": "A", "AQ": "A", "AO": "A", "AP": "A", "AT": "A", "TT": "A",
+    "BH": "B", "BM": "B", "BO": "B", "BD": "B", "BQ": "B", "BT": "B", "BP": "B",
+    "DH": "D", "BU": "D", "DU": "D", "DP": "D",
+    "FU": "F", "FH": "F", "FQ": "F", "FM": "F",
+    "EH": "E", "EU": "E", "EQ": "E", "EO": "E", "EM": "E", "EP": "E", "ET": "E",
     "SH": "S", "SM": "S", "SF": "S",
+    "RH": "R", "RM": "R",
 }
 
 # Costruito automaticamente: tutti i prefissi a 1 e 2 lettere
@@ -59,7 +60,7 @@ def parse_datavolley_code(
         for v in set(DV_CODE_MAP.values()):
             skill_aliases[v] = v
     if evaluations is None:
-        evaluations = {"#", "+", "!", "-", "=", "/"}
+        evaluations = {"#", "+", "!", "-", "=", "/", "*"}
     normalized = str(raw_code or "").strip().upper().replace(" ", "")
     if not normalized:
         return {"valid": False, "error": "Codice vuoto"}
@@ -213,6 +214,9 @@ def default_point_outcome_map() -> dict[str, str]:
         "S=": "opponent",
         "R#": "none",
         "R=": "opponent",
+        "A*": "self",
+        "B*": "self",
+        "S*": "self",
     }
 
 
@@ -232,7 +236,7 @@ def decode_point_outcome_map(
         key, value = row.split("|", 1)
         key = str(key).strip().upper()
         value = str(value).strip().lower()
-        if re.fullmatch(r"[SREABDF\*][#\+!\-=/]", key) and value in {
+        if re.fullmatch(r"[SREABDF\*][#\+!\-=/*]", key) and value in {
             "self",
             "opponent",
             "none",
@@ -269,7 +273,7 @@ def parse_point_outcome_map_text(text: str) -> dict[str, str]:
         key, value = row.split("=", 1)
         key = str(key).strip().upper()
         value = str(value).strip().lower()
-        if re.fullmatch(r"[SREABDF\*][#\+!\-=/]", key) and value in {
+        if re.fullmatch(r"[SREABDF\*][#\+!\-=/*]", key) and value in {
             "self",
             "opponent",
             "none",

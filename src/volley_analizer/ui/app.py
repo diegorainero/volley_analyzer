@@ -44,12 +44,73 @@ except Exception as exc:  # pragma: no cover
     raise RuntimeError("PyQt6 non installato. Esegui: pip install PyQt6") from exc
 
 import os
+import re
 import shutil
 import subprocess
 import time
 
 from ..core.config import AppConfig
 from ..pipeline.analysis_pipeline import PipelineConfig, VolleyballAnalysisPipeline
+from ..video_source.youtube_downloader import (
+    DEFAULT_DOWNLOAD_DIR,
+    YouTubeDownloadError,
+)
+
+
+class _DownloadCancelled(Exception):
+    """Internal sentinel raised from the progress hook to abort a download."""
+
+
+class YouTubeDownloadWorker(QThread):
+    """Download a YouTube video off the GUI thread via yt-dlp."""
+
+    progress = pyqtSignal(int)
+    finished_success = pyqtSignal(str)
+    finished_error = pyqtSignal(str)
+
+    def __init__(self, url: str, dest_dir: Path, parent=None) -> None:
+        super().__init__(parent)
+        self.url = url
+        self.dest_dir = dest_dir
+        self._cancelled = False
+
+    def request_cancel(self) -> None:
+        """Cooperative cancel: aborts yt-dlp from the next progress hook."""
+        self._cancelled = True
+
+    def _on_progress(self, done: int, total: int | None, status: str) -> None:
+        if self._cancelled:
+            raise _DownloadCancelled()
+        if total:
+            self.progress.emit(max(0, min(100, int(done * 100 / total))))
+
+    def _cleanup_partials(self, before: set[Path]) -> None:
+        try:
+            for path in self.dest_dir.iterdir():
+                if path.is_file() and path.suffix in (".part", ".ytdl") and path not in before:
+                    path.unlink()
+        except OSError:
+            pass
+
+    def run(self) -> None:
+        try:
+            from ..video_source.youtube_downloader import download_youtube
+
+            before = {p for p in self.dest_dir.iterdir() if p.is_file()}
+            path = download_youtube(self.url, self.dest_dir, progress_cb=self._on_progress)
+            self.finished_success.emit(str(path))
+        except _DownloadCancelled:
+            self._cleanup_partials(set())
+        except YouTubeDownloadError as exc:
+            if not self._cancelled:
+                self.finished_error.emit(str(exc))
+            self._cleanup_partials(set())
+        except Exception:
+            import traceback
+
+            if not self._cancelled:
+                self.finished_error.emit(traceback.format_exc())
+            self._cleanup_partials(set())
 
 
 class CommandWorker(QThread):
@@ -694,6 +755,11 @@ class CourtAnnotationDialog(QDialog):
 
 from volley_analizer.core.detector import PlayerDetector
 
+try:
+    from volleyball_scout.ui.zoomable_video_label import ZoomableVideoLabel
+except Exception:  # volleyball_scout package not importable in this layout
+    ZoomableVideoLabel = None
+
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -794,34 +860,75 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         menu_bar = self.menuBar()
 
+        # --- File -----------------------------------------------------------
+        file_menu = menu_bar.addMenu("File")
+
+        open_video_action = QAction("Apri video...", self)
+        open_video_action.setShortcut("Ctrl+O")
+        open_video_action.triggered.connect(self._select_video)
+        file_menu.addAction(open_video_action)
+
+        load_youtube_action = QAction("Carica da YouTube…", self)
+        load_youtube_action.setShortcut("Ctrl+L")
+        load_youtube_action.triggered.connect(self._load_from_youtube)
+        file_menu.addAction(load_youtube_action)
+
+        file_menu.addSeparator()
+
+        preferences_action = QAction("Preferenze...", self)
+        preferences_action.setShortcut("Ctrl+Shift+P")
+        preferences_action.triggered.connect(self._open_preferences_dialog)
+        file_menu.addAction(preferences_action)
+
+        file_menu.addSeparator()
+
+        quit_action = QAction("Esci", self)
+        quit_action.setShortcut("Ctrl+Q")
+        quit_action.triggered.connect(self.close)
+        file_menu.addAction(quit_action)
+
+        # --- Analisi --------------------------------------------------------
         analysis_menu = menu_bar.addMenu("Analisi")
 
-        calibrate_action = QAction("Calibra campo (manuale)...", self)
-        calibrate_action.triggered.connect(self._open_calibration)
-        analysis_menu.addAction(calibrate_action)
-
-        ai_field_action = QAction("Calibra campo con AI...", self)
-        ai_field_action.triggered.connect(self._detect_field_with_ai)
-        analysis_menu.addAction(ai_field_action)
-
-        analysis_menu.addSeparator()
-        split_action = QAction("Dividi video in segmenti...", self)
-        split_action.triggered.connect(self._split_video_dialog)
-        analysis_menu.addAction(split_action)
-
-        analyze_segments_action = QAction("Analizza tutti i segmenti", self)
-        analyze_segments_action.triggered.connect(self._analyze_all_segments)
-        analysis_menu.addAction(analyze_segments_action)
-
-        analysis_menu.addSeparator()
         start_action = QAction("Avvia analisi", self)
+        start_action.setShortcut("Ctrl+R")
         start_action.triggered.connect(self._start_analysis)
         analysis_menu.addAction(start_action)
 
         stop_action = QAction("Interrompi analisi", self)
+        stop_action.setShortcut("Ctrl+.")
         stop_action.triggered.connect(self._stop_analysis)
         analysis_menu.addAction(stop_action)
 
+        analysis_menu.addSeparator()
+
+        split_action = QAction("Splitta video", self)
+        split_action.setShortcut("Ctrl+D")
+        split_action.triggered.connect(self._split_video_dialog)
+        analysis_menu.addAction(split_action)
+
+        analyze_segments_action = QAction("Analizza tutti i segmenti", self)
+        analyze_segments_action.setShortcut("Ctrl+Shift+A")
+        analyze_segments_action.triggered.connect(self._analyze_all_segments)
+        analysis_menu.addAction(analyze_segments_action)
+
+        analysis_menu.addSeparator()
+
+        calibration_menu = analysis_menu.addMenu("Calibrazione campo")
+
+        auto_field_action = QAction("Auto-rileva campo (modello addestrato)", self)
+        auto_field_action.triggered.connect(self._auto_detect_field)
+        calibration_menu.addAction(auto_field_action)
+
+        calibrate_action = QAction("Calibra manualmente...", self)
+        calibrate_action.triggered.connect(self._open_calibration)
+        calibration_menu.addAction(calibrate_action)
+
+        ai_field_action = QAction("Calibra con modello personalizzato...", self)
+        ai_field_action.triggered.connect(self._detect_field_with_ai)
+        calibration_menu.addAction(ai_field_action)
+
+        # --- Modelli AI -----------------------------------------------------
         models_menu = menu_bar.addMenu("Modelli AI")
 
         players_menu = models_menu.addMenu("Giocatori (YOLO)")
@@ -888,11 +995,6 @@ class MainWindow(QMainWindow):
         dv_codes_action = QAction("Legenda codici DataVolley...", self)
         dv_codes_action.triggered.connect(self._open_dv_codes_dialog)
         scout_menu.addAction(dv_codes_action)
-
-        app_menu = menu_bar.addMenu("Applicazione")
-        preferences_action = QAction("Preferenze...", self)
-        preferences_action.triggered.connect(self._open_preferences_dialog)
-        app_menu.addAction(preferences_action)
 
     def _open_preferences_dialog(self) -> None:
         dialog = QDialog(self)
@@ -1415,8 +1517,11 @@ class MainWindow(QMainWindow):
         self.browse_video_btn = QPushButton("Scegli file video...")
         self.browse_video_btn.clicked.connect(self._select_video)
 
+        self.youtube_btn = QPushButton("Carica da YouTube…")
+        self.youtube_btn.clicked.connect(self._load_from_youtube)
+
         self.play_preview_btn = QPushButton("▶ Anteprima 3s")
-        self.play_preview_btn.clicked.connect(self._play_local_preview_clip)
+        self.play_preview_btn.clicked.connect(self._toggle_local_preview)
 
         self.hw_accel_cb = QCheckBox("Usa Accelerazione Hardware (NVDEC NVIDIA)")
         self.hw_accel_cb.setChecked(True)
@@ -1438,16 +1543,28 @@ class MainWindow(QMainWindow):
         calibrate_btn = QPushButton("Calibra campo")
         calibrate_btn.clicked.connect(self._open_calibration)
 
+        auto_field_btn = QPushButton("Auto-rileva campo")
+        auto_field_btn.setToolTip(
+            "Rileva i 4 angoli del campo con il modello models/court_keypoints.pt"
+        )
+        auto_field_btn.clicked.connect(self._auto_detect_field)
+
         video_row = QHBoxLayout()
         video_row.addWidget(self.source_type_combo)
         video_row.addWidget(self.video_input)
         video_row.addWidget(self.browse_video_btn)
+        video_row.addWidget(self.youtube_btn)
         video_row.addWidget(self.play_preview_btn)
         video_row.addWidget(self.webcam_combo)
 
         output_row = QHBoxLayout()
         output_row.addWidget(self.output_input)
         output_row.addWidget(browse_output_btn)
+
+        calibration_row = QHBoxLayout()
+        calibration_row.addWidget(calibrate_btn)
+        calibration_row.addWidget(auto_field_btn)
+        calibration_row.addStretch()
 
         self.sample_spin = QSpinBox()
         self.sample_spin.setRange(1, 60)
@@ -1480,6 +1597,7 @@ class MainWindow(QMainWindow):
 
         form.addRow("Sorgente Video", self._wrap_layout(video_row))
         form.addRow("Output", self._wrap_layout(output_row))
+        form.addRow("Calibrazione", self._wrap_layout(calibration_row))
         form.addRow("Punti campo", self.calibration_label)
         main_layout.addLayout(form)
 
@@ -1525,9 +1643,13 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(stats_layout)
 
         content_layout = QGridLayout()
-        self.preview_label = QLabel("Anteprima analisi")
-        self.preview_label.setMinimumSize(720, 405)
-        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if ZoomableVideoLabel is not None:
+            self.preview_label = ZoomableVideoLabel("Anteprima analisi")
+            self.preview_label.setMinimumSize(480, 270)
+        else:
+            self.preview_label = QLabel("Anteprima analisi")
+            self.preview_label.setMinimumSize(720, 405)
+            self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview_label.setStyleSheet("background-color: #202020; color: #dddddd;")
         content_layout.addWidget(QLabel("Preview live tracking"), 0, 0)
         content_layout.addWidget(self.preview_label, 1, 0)
@@ -1551,7 +1673,7 @@ class MainWindow(QMainWindow):
         if self.preview_cap.isOpened():
             self.preview_timer.start(33)
         else:
-            self.preview_label.setText("Impossibile aprire la webcam")
+            self._set_preview_message("Impossibile aprire la webcam")
 
     def _stop_preview(self):
         self.preview_timer.stop()
@@ -1559,6 +1681,21 @@ class MainWindow(QMainWindow):
         if hasattr(self, "preview_cap") and self.preview_cap is not None:
             self.preview_cap.release()
             self.preview_cap = None
+        # Central reset: every stop path (toggle, natural end, close, source
+        # switch, analysis start) restores the preview button label.
+        if hasattr(self, "play_preview_btn"):
+            self.play_preview_btn.setText("▶ Anteprima 3s")
+
+    def _toggle_local_preview(self) -> None:
+        """Start the 3s clip preview, or stop it if it is already running.
+
+        Webcam preview leaves ``preview_frames_left`` None, so only a running
+        clip preview is turned into a stop request.
+        """
+        if self.preview_timer.isActive() and self.preview_frames_left is not None:
+            self._stop_preview()
+            return
+        self._play_local_preview_clip()
 
     def _update_preview(self):
         if (
@@ -1635,13 +1772,7 @@ class MainWindow(QMainWindow):
                 h, w, ch = rgb.shape
                 img = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
                 pixmap = QPixmap.fromImage(img)
-                self.preview_label.setPixmap(
-                    pixmap.scaled(
-                        self.preview_label.size(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
+                self._render_preview_pixmap(pixmap)
 
                 if self.preview_frames_left is not None:
                     self.preview_frames_left -= 1
@@ -1663,14 +1794,12 @@ class MainWindow(QMainWindow):
         self.webcam_combo.setVisible(is_webcam)
 
         if index == 1:
-            self.preview_label.clear()
-            self.preview_label.setText("Preview live tracking")
+            self._set_preview_message("Preview live tracking")
             self.video_input.setPlaceholderText(
                 "Inserisci URL (es. rtsp://192.168.1.100/stream)"
             )
         elif index == 2:
-            self.preview_label.clear()
-            self.preview_label.setText("Preview live tracking")
+            self._set_preview_message("Preview live tracking")
             self._populate_webcams()
             self._on_webcam_changed(self.webcam_combo.currentIndex())
         else:
@@ -1679,8 +1808,7 @@ class MainWindow(QMainWindow):
             if current:
                 self._show_local_video_thumbnail(current)
             else:
-                self.preview_label.clear()
-                self.preview_label.setText(
+                self._set_preview_message(
                     "Seleziona un file video per vedere l'anteprima"
                 )
 
@@ -1946,11 +2074,114 @@ class MainWindow(QMainWindow):
             self,
             "Seleziona video partita",
             str(Path.cwd()),
-            "Video Files (*.mp4 *.avi *.mov *.mkv)",
+            "Video Files (*.mp4 *.avi *.mov *.mkv *.webm *.m4v)",
         )
         if path:
             self.video_input.setText(path)
             self._show_local_video_thumbnail(path)
+
+    _YOUTUBE_URL_RE = re.compile(
+        r"^(https?://)?(www\.|m\.)?"
+        r"(youtube\.com/(watch\?[^ ]*v=[\w-]+|shorts/[\w-]+|embed/[\w-]+)"
+        r"|youtu\.be/[\w-]+)"
+    )
+
+    def _load_from_youtube(self) -> None:
+        if self.source_type_combo.currentIndex() != 0:
+            QMessageBox.warning(
+                self,
+                "Carica da YouTube",
+                "Questa funzione è disponibile solo con sorgente 'File Locale'.",
+            )
+            return
+
+        url, ok = QInputDialog.getText(
+            self,
+            "Carica da YouTube",
+            "Inserisci l'URL del video YouTube:",
+            text=self.video_input.text().strip()
+            if "youtube.com" in self.video_input.text()
+            or "youtu.be" in self.video_input.text()
+            else "",
+        )
+        if not ok:
+            return
+        url = url.strip()
+        if not url or not self._YOUTUBE_URL_RE.match(url):
+            QMessageBox.critical(
+                self,
+                "URL non valido",
+                "Inserisci un URL YouTube valido (youtube.com/watch?v=... o youtu.be/...).",
+            )
+            return
+
+        dest_dir = DEFAULT_DOWNLOAD_DIR
+        self.youtube_btn.setEnabled(False)
+        self._set_ui_enabled_during_download(False)
+
+        self.youtube_worker = YouTubeDownloadWorker(url, dest_dir, parent=self)
+        self.youtube_worker.progress.connect(self._on_youtube_progress)
+        self.youtube_worker.finished_success.connect(self._on_youtube_success)
+        self.youtube_worker.finished_error.connect(self._on_youtube_error)
+
+        self.youtube_progress = QProgressDialog(
+            "Download del video da YouTube in corso...", "Annulla", 0, 100, self
+        )
+        self.youtube_progress.setWindowTitle("Carica da YouTube")
+        self.youtube_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self.youtube_progress.setMinimumDuration(0)
+        self.youtube_progress.setMinimumWidth(360)
+        self.youtube_progress.canceled.connect(self.youtube_worker.request_cancel)
+
+        self.youtube_worker.start()
+        self.youtube_progress.show()
+
+    def _set_ui_enabled_during_download(self, enabled: bool) -> None:
+        """Prevent new actions while a download runs (cancel stays live)."""
+        for widget in (
+            self.browse_video_btn,
+            self.play_preview_btn,
+            self.split_video_btn,
+            self.analyze_segments_btn,
+        ):
+            widget.setEnabled(enabled)
+
+    def _on_youtube_progress(self, percent: int) -> None:
+        if getattr(self, "youtube_progress", None) is not None:
+            self.youtube_progress.setValue(percent)
+
+    def _on_youtube_success(self, path_str: str) -> None:
+        self.youtube_progress.reset()
+        self.youtube_progress.deleteLater()
+        self.youtube_progress = None
+        self._set_ui_enabled_during_download(True)
+        self.youtube_btn.setEnabled(True)
+
+        self.video_input.setText(path_str)
+        self._show_local_video_thumbnail(path_str)
+        self._append_log(f"Video YouTube scaricato: {path_str}")
+        try:
+            self.statusBar().showMessage(f"Video YouTube caricato: {path_str}", 10000)
+        except AttributeError:
+            pass
+        QMessageBox.information(
+            self,
+            "Download completato",
+            f"Video scaricato in:\n{path_str}",
+        )
+
+    def _on_youtube_error(self, message: str) -> None:
+        self.youtube_progress.reset()
+        self.youtube_progress.deleteLater()
+        self.youtube_progress = None
+        self._set_ui_enabled_during_download(True)
+        self.youtube_btn.setEnabled(True)
+        self._append_log(f"Errore download YouTube: {message}")
+        QMessageBox.critical(
+            self,
+            "Errore download YouTube",
+            message or "Download YouTube non riuscito.",
+        )
 
     def _on_video_input_changed(self) -> None:
         if self.source_type_combo.currentIndex() == 0:
@@ -1961,13 +2192,13 @@ class MainWindow(QMainWindow):
     def _show_local_video_thumbnail(self, video_path: str) -> None:
         path = Path(video_path)
         if not path.exists():
-            self.preview_label.setText("File video non trovato")
+            self._set_preview_message("File video non trovato")
             return
         cap = cv2.VideoCapture(str(path))
         ok, frame = cap.read()
         cap.release()
         if not ok or frame is None:
-            self.preview_label.setText("Impossibile leggere anteprima video")
+            self._set_preview_message("Impossibile leggere anteprima video")
             return
         self._set_preview_frame(frame)
 
@@ -1988,7 +2219,7 @@ class MainWindow(QMainWindow):
         self._stop_preview()
         self.preview_cap = cv2.VideoCapture(video_path)
         if not self.preview_cap.isOpened():
-            self.preview_label.setText("Impossibile aprire il video per anteprima")
+            self._set_preview_message("Impossibile aprire il video per anteprima")
             return
 
         fps = self.preview_cap.get(cv2.CAP_PROP_FPS)
@@ -1996,6 +2227,7 @@ class MainWindow(QMainWindow):
             fps = 30.0
         self.preview_frames_left = max(1, int(round(fps * 3.0)))
         self.preview_timer.start(33)
+        self.play_preview_btn.setText("■ Stop anteprima")
         self._append_log("Anteprima locale 3s avviata")
 
     def _select_output_dir(self) -> None:
@@ -2058,6 +2290,85 @@ class MainWindow(QMainWindow):
             )
         except Exception as exc:
             QMessageBox.critical(self, "Errore AI campo", str(exc))
+
+    def _auto_detect_field(self) -> None:
+        """Rileva i 4 angoli del campo con models/court_keypoints.pt (no dialog)."""
+        if self.source_type_combo.currentIndex() != 0:
+            QMessageBox.warning(
+                self,
+                "Auto-rileva campo",
+                "L'auto-rilevamento è disponibile solo con sorgente 'File Locale'.",
+            )
+            return
+
+        video_path = self.video_input.text().strip()
+        if not video_path or not Path(video_path).exists():
+            QMessageBox.warning(
+                self, "Errore", "Seleziona prima un video locale valido"
+            )
+            return
+
+        model_path = Path.cwd() / "models" / "court_keypoints.pt"
+        if not model_path.exists():
+            QMessageBox.warning(
+                self,
+                "Modello campo non trovato",
+                "Modello non trovato: models/court_keypoints.pt\n\n"
+                "Per crearlo:\n"
+                "1. Addestra il modello su Colab con "
+                "colab/train_court_keypoints.ipynb\n"
+                "2. Copia best.pt nel progetto come models/court_keypoints.pt\n\n"
+                "Flusso completo:\n"
+                "• venv/bin/python scripts/annotate_court_keypoints.py (annota i frame)\n"
+                "• venv/bin/python scripts/build_court_keypoints_dataset.py --zip\n"
+                "• colab/train_court_keypoints.ipynb (training su Colab)",
+            )
+            return
+
+        try:
+            from ..core.court_ai import auto_detect_field_points
+
+            # Multi-frame detection: samples AUTO_DETECT_FRAME_COUNT spread
+            # frames and accepts when at least AUTO_DETECT_MIN_SUCCESS pass.
+            points, successes = auto_detect_field_points(str(video_path), str(model_path))
+            if points is None or successes < 3:
+                QMessageBox.warning(
+                    self,
+                    "Campo non rilevato",
+                    "Nessun campo rilevato in modo affidabile su questo video "
+                    f"(fiducia {successes}/5 frame).\n\n"
+                    "Il modello è addestrato sulla tua telecamera fissa: "
+                    "palestre o angolazioni diverse non sono riconosciute.\n\n"
+                    "Soluzioni:\n"
+                    "• Usa un video della tua telecamera\n"
+                    "• Usa la calibrazione manuale (Calibra manualmente)\n"
+                    "• Per altre telecamere: ri-addestra "
+                    "(scripts/annotate_court_keypoints.py → "
+                    "scripts/build_court_keypoints_dataset.py → "
+                    "colab/train_court_keypoints.ipynb)",
+                )
+                return
+            num_fields = self.config_store.load_num_fields()
+            self.config_store.save_field_points(points, num_fields=num_fields)
+            self.calibration_label.setText(self._calibration_summary())
+            confidence = f"Campo rilevato (fiducia {successes}/5 frame): controlla e conferma"
+            self.statusBar().showMessage(confidence, 10000)
+            self._append_log(f"Campo rilevato automaticamente: {points}")
+            QMessageBox.information(
+                self,
+                "Campo rilevato: controlla e conferma",
+                f"{confidence}.\n"
+                "Controlla i punti in 'Punti campo' e conferma con "
+                "'Calibra campo' se necessario.",
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Errore auto-rilevamento campo",
+                f"Rilevamento non riuscito: {exc}\n\n"
+                "Verifica che models/court_keypoints.pt sia un modello YOLO pose "
+                "addestrato con colab/train_court_keypoints.ipynb.",
+            )
 
     def _open_calibration(self) -> None:
         """Apri la finestra di calibrazione usando il primo frame della sorgente selezionata.
@@ -2225,7 +2536,7 @@ class MainWindow(QMainWindow):
             self.progress.setValue(0)
             self.status_label.setText("Analisi in corso...")
             self.log_output.clear()
-            self.preview_label.setText("Analisi avviata...")
+            self._set_preview_message("Analisi avviata...")
             self._append_log(f"Configurazione caricata per: {video_source}")
             self._append_log(f"Modello detector in uso: {config.detector_model}")
             self._update_active_model_label(config.detector_model)
@@ -2275,18 +2586,33 @@ class MainWindow(QMainWindow):
                 f"Progress {percent}% | frame={payload.get('frame_idx')} | det={payload.get('detections')} | track={payload.get('tracks')}"
             )
 
+    def _set_preview_message(self, text: str) -> None:
+        """Show a placeholder message on the preview (zoomable or plain label)."""
+        if hasattr(self.preview_label, "set_message"):
+            self.preview_label.set_message(text)
+        else:
+            self.preview_label.clear()
+            self.preview_label.setText(text)
+
+    def _render_preview_pixmap(self, pixmap: QPixmap) -> None:
+        """Render a preview frame on the zoomable or plain label path."""
+        if hasattr(self.preview_label, "set_frame"):
+            self.preview_label.set_frame(pixmap)
+        else:
+            self.preview_label.setPixmap(
+                pixmap.scaled(
+                    self.preview_label.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+
     def _set_preview_frame(self, frame) -> None:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         h, w, ch = rgb.shape
         image = QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
         pixmap = QPixmap.fromImage(image.copy())
-        self.preview_label.setPixmap(
-            pixmap.scaled(
-                self.preview_label.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
+        self._render_preview_pixmap(pixmap)
 
     def _on_success(self, exported: dict) -> None:
         self.run_button.setEnabled(True)

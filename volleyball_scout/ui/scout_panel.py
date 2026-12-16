@@ -5,13 +5,118 @@ from copy import deepcopy
 
 logger = logging.getLogger(__name__)
 
-try:
-    from volleyball_scout.core.rotation import rotate_lineup_clockwise
-except ImportError:
-    from ..core.rotation import rotate_lineup_clockwise
+# ---- Post-serve tactical positions (view-only remap) ----
 
-from PyQt6.QtCore import QPoint, QPointF, QRectF, QSettings, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen, QCursor
+_TACTICAL_FRONT_ROW = {"P2", "P3", "P4"}
+
+
+def _tactical_role_family(role_text) -> str | None:
+    # Role family from the Italian role word ("Palleggiatore" -> "setter").
+    text = str(role_text or "").strip().lower()
+    if not text:
+        return None
+    if "liber" in text or text == "l":
+        return "libero"
+    if "pallegg" in text or text == "p":
+        return "setter"
+    if "oppost" in text or text == "o":
+        return "opposite"
+    if "central" in text or text == "c":
+        return "middle"
+    if (
+        "schiacc" in text
+        or "laterale" in text
+        or "ala" in text
+        or text == "s"
+        or text == "a"
+    ):
+        return "outside"
+    return None
+
+
+def _tactical_zone_for(role_family, pos_code) -> str | None:
+    # Tactical zone after the serve: front row P2/P3/P4, back row P1/P5/P6.
+    front = str(pos_code) in _TACTICAL_FRONT_ROW
+    if role_family in ("setter", "opposite"):
+        return "P2" if front else "P1"
+    if role_family == "middle":
+        return "P3" if front else "P5"
+    if role_family == "libero":
+        return "P5"
+    if role_family == "outside":
+        return "P4" if front else "P6"
+    return None  # unknown role: keep the rotation cell
+
+
+def _build_tactical_lineup(lineup: dict, roles_by_number: dict) -> dict:
+    # Remap rotation cells to tactical zones (display only: the canonical
+    # lineup is never mutated). Conflict-safe two-pass assignment: players
+    # whose target zone is taken fall back to their rotation cell, then to
+    # any free cell, so nobody is ever dropped from the court.
+    lineup = lineup or {}
+    tactical: dict = {}
+    taken: set = set()
+    assigned: set = set()
+
+    # Pass 1: desired tactical zones
+    for pos_code, num in lineup.items():
+        key = normalize_lineup_number(num)
+        if key is None:
+            continue
+        zone = _tactical_zone_for(
+            _tactical_role_family(roles_by_number.get(key, "")),
+            str(pos_code),
+        )
+        if zone is not None and zone not in taken:
+            tactical[zone] = num
+            taken.add(zone)
+            assigned.add(key)
+
+    # Pass 2: leftovers keep their rotation cell, then any free cell
+    for pos_code, num in lineup.items():
+        key = normalize_lineup_number(num)
+        if key is None or key in assigned:
+            continue
+        target = str(pos_code) if str(pos_code) not in taken else None
+        if target is None:
+            for free_pos in ("P1", "P2", "P3", "P4", "P5", "P6"):
+                if free_pos not in taken:
+                    target = free_pos
+                    break
+        if target is not None:
+            tactical[target] = num
+            taken.add(target)
+            assigned.add(key)
+    return tactical
+
+try:
+    from volleyball_scout.core.rotation import (
+        ROTATION_POSITION_MAP,
+        rotate_lineup_clockwise,
+    )
+except ImportError:
+    from ..core.rotation import ROTATION_POSITION_MAP, rotate_lineup_clockwise
+
+from PyQt6.QtCore import (
+    QEvent,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSettings,
+    Qt,
+    QTimer,
+    pyqtSignal,
+)
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QCursor,
+    QShortcut,
+)
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -22,6 +127,7 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QGridLayout,
     QGroupBox,
@@ -51,6 +157,7 @@ from .court_widgets import ServeTrajectoryOverlay
 from .painted_court import PaintedCourt
 from .formation_widget import FormationWidget
 from .formation_editor import FormationCourtWidget
+from .formation_visual import VisualFormationEditor
 from . import theme
 from .datavolley_codes import (
     parse_datavolley_code,
@@ -365,11 +472,1018 @@ class ReceptionPositionDialog(QDialog):
         return self.editor.positions()
 
 
+class SubstitutionDialog(QDialog):
+    """Dialog rapido di sostituzione: click su uscente, poi click su entrante."""
+
+    OUT_STYLE = "border: 2px solid #F59E0B; font-weight: bold;"
+    NORMAL_STYLE = ""
+
+    def __init__(
+        self,
+        team_name: str,
+        remaining_subs: int,
+        on_court: list[tuple[str, str]],
+        bench: list[tuple[str, str]],
+        parent=None,
+    ):
+        """on_court e bench: liste di (numero, etichetta)."""
+        super().__init__(parent)
+        self.setWindowTitle(f"Sostituzione - {team_name}")
+        self.setMinimumSize(520, 420)
+        self._out_number: str | None = None
+        self._bench_buttons: dict[str, QPushButton] = {}
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        title = QLabel(
+            f"{team_name} — Sostituzioni rimanenti: {remaining_subs}\n"
+            "1) Clicca il giocatore uscente  2) Clicca il giocatore entrante"
+        )
+        title.setStyleSheet("font-size: 12px; font-weight: bold;")
+        layout.addWidget(title)
+
+        layout.addWidget(QLabel("In campo:"))
+        court_grid = QGridLayout()
+        court_grid.setSpacing(8)
+        self._court_buttons: dict[str, QPushButton] = {}
+        for idx, (number, label) in enumerate(on_court):
+            btn = QPushButton(f"#{number}\n{label}")
+            btn.setMinimumHeight(56)
+            btn.setMinimumWidth(72)
+            btn.clicked.connect(lambda _=False, n=number: self._select_out(n))
+            self._court_buttons[number] = btn
+            court_grid.addWidget(btn, idx // 3, idx % 3)
+        layout.addLayout(court_grid)
+
+        layout.addWidget(QLabel("Panchina:"))
+        bench_grid = QGridLayout()
+        bench_grid.setSpacing(8)
+        for idx, (number, label) in enumerate(bench):
+            btn = QPushButton(f"#{number}\n{label}")
+            btn.setMinimumHeight(56)
+            btn.setMinimumWidth(72)
+            btn.setEnabled(False)
+            btn.clicked.connect(lambda _=False, n=number: self._select_in(n))
+            self._bench_buttons[number] = btn
+            bench_grid.addWidget(btn, idx // 3, idx % 3)
+        layout.addLayout(bench_grid)
+
+        self._hint_label = QLabel("Seleziona prima il giocatore uscente.")
+        self._hint_label.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        layout.addWidget(self._hint_label)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _select_out(self, number: str):
+        # Seleziona il giocatore uscente e abilita la panchina
+        self._out_number = number
+        for num, btn in self._court_buttons.items():
+            btn.setStyleSheet(self.OUT_STYLE if num == number else self.NORMAL_STYLE)
+        for btn in self._bench_buttons.values():
+            btn.setEnabled(True)
+        self._hint_label.setText(
+            f"Uscente: #{number}. Ora clicca il giocatore entrante."
+        )
+
+    def _select_in(self, number: str):
+        # Completa la sostituzione con il giocatore entrante scelto
+        if self._out_number is None or number == self._out_number:
+            return
+        self._in_number = number
+        self.accept()
+
+    def result_pair(self) -> tuple[str, str] | None:
+        # Ritorna (numero uscente, numero entrante) se confermato
+        out = self._out_number
+        inn = getattr(self, "_in_number", None)
+        if out is None or inn is None:
+            return None
+        return out, inn
+
+
+class LineupSetupDialog(QDialog):
+    """Imposta titolari (P1..P6) e libero per entrambe le squadre."""
+
+    POSITION_CODES = ("P1", "P2", "P3", "P4", "P5", "P6")
+
+    def __init__(
+        self,
+        home_name: str,
+        away_name: str,
+        home_players: list[dict],
+        away_players: list[dict],
+        home_lineup: dict,
+        away_lineup: dict,
+        home_libero=None,
+        away_libero=None,
+        parent=None,
+    ):
+        """players: liste di {number, name, is_libero}; lineup: {"P1": "12", ...}."""
+        super().__init__(parent)
+        self.setWindowTitle("Formazioni titolari")
+        self.setMinimumSize(620, 420)
+        self._side_names = {"home": home_name, "away": away_name}
+        self._initial_lineups = {
+            "home": dict(home_lineup or {}),
+            "away": dict(away_lineup or {}),
+        }
+        self._initial_liberos = {"home": home_libero, "away": away_libero}
+        self._position_combos: dict[str, dict[str, QComboBox]] = {
+            "home": {},
+            "away": {},
+        }
+        self._libero_combos: dict[str, QComboBox] = {}
+
+        layout = QVBoxLayout(self)
+        layout.setSpacing(10)
+
+        sides_row = QHBoxLayout()
+        sides_row.addWidget(
+            self._build_side_group("home", home_players), 1
+        )
+        sides_row.addWidget(
+            self._build_side_group("away", away_players), 1
+        )
+        layout.addLayout(sides_row)
+
+        hint = QLabel(
+            "Seleziona i titolari P1..P6 e il libero. "
+            "'(vuoto)' lascia il posto scoperto; squadre senza roster restano vuote."
+        )
+        hint.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        layout.addWidget(hint)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _build_side_group(self, side: str, players: list[dict]) -> QGroupBox:
+        group = QGroupBox(
+            self._side_names.get(side, "Casa" if side == "home" else "Ospiti")
+        )
+        form = QFormLayout(group)
+        form.setSpacing(6)
+        if not players:
+            info = QLabel("Nessuna giocatrice in roster")
+            info.setEnabled(False)
+            form.addRow(info)
+            return group
+
+        initial_lineup = self._initial_lineups.get(side, {})
+        for pos_code in self.POSITION_CODES:
+            combo = QComboBox()
+            combo.addItem("(vuoto)", None)
+            for player in players:
+                number = str(player["number"])
+                label = f"#{number} {(player.get('name') or '').strip()}".strip()
+                combo.addItem(label, number)
+            self._select_combo_by_data(
+                combo, normalize_lineup_number(initial_lineup.get(pos_code))
+            )
+            self._position_combos[side][pos_code] = combo
+            form.addRow(pos_code, combo)
+
+        libero_combo = QComboBox()
+        libero_combo.addItem("(nessuno)", None)
+        liberos = [p for p in players if p.get("is_libero")]
+        for player in (liberos or players):
+            number = str(player["number"])
+            label = f"#{number} {(player.get('name') or '').strip()}".strip()
+            libero_combo.addItem(label, number)
+        self._select_combo_by_data(
+            libero_combo, normalize_lineup_number(self._initial_liberos.get(side))
+        )
+        self._libero_combos[side] = libero_combo
+        form.addRow("Libero", libero_combo)
+        return group
+
+    @staticmethod
+    def _select_combo_by_data(combo: QComboBox, value: str | None):
+        if value is None:
+            return
+        index = combo.findData(value)
+        if index < 0:
+            try:
+                index = combo.findData(str(int(str(value).strip())))
+            except Exception:
+                index = -1
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    def _side_lineup(self, side: str) -> dict[str, str]:
+        lineup: dict[str, str] = {}
+        for pos_code, combo in self._position_combos.get(side, {}).items():
+            value = combo.currentData()
+            if value:
+                lineup[pos_code] = str(value)
+        return lineup
+
+    def _side_libero(self, side: str) -> str | None:
+        combo = self._libero_combos.get(side)
+        if combo is None:
+            return None
+        value = combo.currentData()
+        return str(value) if value else None
+
+    def home_lineup(self) -> dict[str, str]:
+        return self._side_lineup("home")
+
+    def away_lineup(self) -> dict[str, str]:
+        return self._side_lineup("away")
+
+    def home_libero(self) -> str | None:
+        return self._side_libero("home")
+
+    def away_libero(self) -> str | None:
+        return self._side_libero("away")
+
+    def accept(self):
+        # Rifiuta duplicati nella stessa squadra (squadre diverse possono condividere i numeri)
+        for side in ("home", "away"):
+            numbers = list(self._side_lineup(side).values())
+            if len(numbers) != len(set(numbers)):
+                QMessageBox.warning(
+                    self,
+                    "Formazioni",
+                    f"Numeri duplicati nella formazione di "
+                    f"{self._side_names.get(side, side)}.",
+                )
+                return
+        super().accept()
+
+
+class _TeamRosterDialog(QDialog):
+    """Gestione rosa squadra dal wizard: lista giocatori + aggiunta rapida."""
+
+    def __init__(self, db_manager, team_id: int, parent=None):
+        super().__init__(parent)
+        self.db = db_manager
+        self.team_id = int(team_id)
+        self.setWindowTitle("Rosa squadra")
+        self.setMinimumSize(520, 460)
+        self._dirty = False
+
+        v = QVBoxLayout(self)
+        self.roster_list = QListWidget()
+        v.addWidget(QLabel("Giocatori:"))
+        v.addWidget(self.roster_list, 1)
+
+        add_box = QGroupBox("Aggiungi giocatore")
+        form = QFormLayout(add_box)
+        self.num_edit = QLineEdit()
+        self.num_edit.setPlaceholderText("Numero maglia")
+        self.first_edit = QLineEdit()
+        self.first_edit.setPlaceholderText("Nome")
+        self.last_edit = QLineEdit()
+        self.last_edit.setPlaceholderText("Cognome")
+        self.role_edit = QLineEdit()
+        self.role_edit.setPlaceholderText("Ruolo (es. Opposto)")
+        self.chk_libero = QCheckBox("Libero")
+        form.addRow("Numero:", self.num_edit)
+        form.addRow("Nome:", self.first_edit)
+        form.addRow("Cognome:", self.last_edit)
+        form.addRow("Ruolo:", self.role_edit)
+        form.addRow("", self.chk_libero)
+        btn_add = QPushButton("Aggiungi alla rosa")
+        btn_add.clicked.connect(self._on_add_player)
+        form.addRow(btn_add)
+        v.addWidget(add_box)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        v.addWidget(buttons)
+
+        self._reload()
+
+    def _reload(self):
+        self.roster_list.clear()
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Player, Team
+
+                team = session.query(Team).filter_by(id=self.team_id).first()
+                if team:
+                    self.setWindowTitle(f"Rosa — {team.name}")
+                players = (
+                    session.query(Player)
+                    .filter_by(team_id=self.team_id)
+                    .order_by(Player.number.asc())
+                    .all()
+                )
+                for p in players:
+                    libero = " (L)" if p.is_libero else ""
+                    self.roster_list.addItem(
+                        f"#{int(p.number or 0)} {p.last_name or ''} "
+                        f"{p.first_name or ''}{libero}".strip()
+                    )
+        except Exception:
+            logger.exception("Roster dialog: errore caricamento")
+
+    def _on_add_player(self):
+        num_text = self.num_edit.text().strip()
+        try:
+            number = int(num_text)
+        except ValueError:
+            QMessageBox.warning(self, "Rosa", "Numero maglia non valido.")
+            return
+        if number < 0 or number > 99:
+            QMessageBox.warning(self, "Rosa", "Il numero deve essere tra 0 e 99.")
+            return
+        if not self.last_edit.text().strip() and not self.first_edit.text().strip():
+            QMessageBox.warning(
+                self, "Rosa", "Inserisci almeno nome o cognome."
+            )
+            return
+
+        add_fn = getattr(self.parent(), "add_player_to_squad", None)
+        added = False
+        if callable(add_fn):
+            added = bool(
+                add_fn(
+                    self._side_from_team(),
+                    number,
+                    self.first_edit.text(),
+                    self.last_edit.text(),
+                    self.role_edit.text(),
+                    self.chk_libero.isChecked(),
+                )
+            )
+        if not added:
+            QMessageBox.warning(
+                self,
+                "Rosa",
+                "Numero già presente nella rosa o squadra non valida.",
+            )
+            return
+        self._dirty = True
+        self._reload()
+        self.num_edit.clear()
+        self.first_edit.clear()
+        self.last_edit.clear()
+        self.role_edit.clear()
+        self.chk_libero.setChecked(False)
+
+    def _side_from_team(self) -> str:
+        # Risolve il lato (home/away) della squadra gestita dal dialog
+        wizard = self.parent()
+        for side, team_id in (
+            ("home", getattr(wizard, "_team_ids", {}).get("home")),
+            ("away", getattr(wizard, "_team_ids", {}).get("away")),
+        ):
+            if team_id is not None and int(team_id) == self.team_id:
+                return side
+        return "home"
+
+
+class ScoutWizardDialog(QDialog):
+    """Wizard setup scouting: incontro -> formazioni -> video -> rotazione."""
+
+    new_match_requested = pyqtSignal()
+
+    def __init__(self, db_manager, parent=None):
+        super().__init__(parent)
+        self.db = db_manager
+        self.setWindowTitle("Setup Scouting Live")
+        self.setMinimumSize(760, 540)
+        self._match_id: int | None = None
+        self._match_label = ""
+        self._team_ids: dict[str, int | None] = {"home": None, "away": None}
+        self._team_names: dict[str, str] = {"home": "Casa", "away": "Ospiti"}
+        self._rosters: dict[str, list[dict]] = {"home": [], "away": []}
+
+        outer = QVBoxLayout(self)
+        self._stack = QStackedWidget()
+        outer.addWidget(self._stack, 1)
+        self._stack.addWidget(self._build_match_page())
+        self._stack.addWidget(self._build_formations_page())
+        self._stack.addWidget(self._build_video_page())
+        self._stack.addWidget(self._build_rotation_page())
+
+        nav = QHBoxLayout()
+        nav.addStretch()
+        self.btn_back = QPushButton("← Indietro")
+        self.btn_back.clicked.connect(self._go_back)
+        self.btn_next = QPushButton("Avanti →")
+        self.btn_next.clicked.connect(self._go_next)
+        self.btn_cancel = QPushButton("Annulla")
+        self.btn_cancel.clicked.connect(self.reject)
+        nav.addWidget(self.btn_back)
+        nav.addWidget(self.btn_next)
+        nav.addWidget(self.btn_cancel)
+        outer.addLayout(nav)
+
+        self._update_nav()
+        self._load_matches()
+
+    # ---- Page 1: match ----
+    def _build_match_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.addWidget(QLabel("<b>1) Seleziona l'incontro</b>"))
+        self.match_list = QListWidget()
+        self.match_list.itemSelectionChanged.connect(self._on_match_picked)
+        v.addWidget(self.match_list, 1)
+        row = QHBoxLayout()
+        btn_refresh = QPushButton("Aggiorna")
+        btn_refresh.clicked.connect(self._load_matches)
+        row.addWidget(btn_refresh)
+        row.addStretch()
+        btn_new = QPushButton("Nuovo incontro…")
+        btn_new.clicked.connect(self._on_new_match)
+        row.addWidget(btn_new)
+        v.addLayout(row)
+        return page
+
+    def _on_new_match(self):
+        """Crea un nuovo incontro senza uscire dal wizard."""
+        try:
+            from volleyball_scout.ui.new_match_dialog import NewMatchDialog
+        except Exception:
+            logger.exception("Wizard: NewMatchDialog non disponibile")
+            QMessageBox.warning(
+                self,
+                "Nuovo incontro",
+                "Componente Nuovo incontro non disponibile.",
+            )
+            return
+        dialog = NewMatchDialog(self.db, self)
+        dialog.match_created.connect(self._on_wizard_match_created)
+        dialog.exec()
+
+    def open_on_formations(self, match_id: int) -> bool:
+        """Preselect an existing match and open the wizard on the formations page."""
+        self._load_matches()
+        for i in range(self.match_list.count()):
+            item = self.match_list.item(i)
+            if item and int(item.data(Qt.ItemDataRole.UserRole)) == int(match_id):
+                self.match_list.setCurrentItem(item)  # triggers _on_match_picked -> rosters
+                break
+        else:
+            return False
+        self._stack.setCurrentIndex(1)
+        self._update_nav()
+        return True
+
+    def _on_wizard_match_created(self, match_id: int):
+        """Seleziona il nuovo incontro e passa direttamente alle formazioni."""
+        if not self.open_on_formations(match_id):
+            # Item missing from the refreshed list: keep a previously selected match.
+            if self._match_id is not None:
+                self._stack.setCurrentIndex(1)
+                self._update_nav()
+
+    def _load_matches(self):
+        self.match_list.clear()
+        if self.db is None:
+            return
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Match, Team
+
+                rows = (
+                    session.query(Match)
+                    .order_by(Match.date.desc())
+                    .limit(100)
+                    .all()
+                )
+                for m in rows:
+                    home = m.home_team.name if m.home_team else "Casa"
+                    away = m.away_team.name if m.away_team else "Ospiti"
+                    date_str = m.date.strftime("%d/%m/%Y") if m.date else ""
+                    comp = m.competition or ""
+                    label = f"{home} vs {away} — {date_str} {comp}".strip()
+                    item = QListWidgetItem(label)
+                    item.setData(Qt.ItemDataRole.UserRole, int(m.id))
+                    self.match_list.addItem(item)
+        except Exception:
+            logger.exception("Wizard: errore caricamento incontri")
+
+    def _on_match_picked(self):
+        items = self.match_list.selectedItems()
+        if not items:
+            self._match_id = None
+            return
+        self._match_id = int(items[0].data(Qt.ItemDataRole.UserRole))
+        self._match_label = items[0].text()
+        self._load_rosters()
+        self._update_nav()
+
+    def _load_rosters(self):
+        # Carica i roster delle due squadre dal match selezionato
+        self._rosters = {"home": [], "away": []}
+        if self.db is None or self._match_id is None:
+            return
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Match, MatchPlayer, Player
+
+                match = session.query(Match).filter_by(id=self._match_id).first()
+                if match is None:
+                    return
+                self._team_ids = {
+                    "home": match.home_team_id,
+                    "away": match.away_team_id,
+                }
+                self._team_names = {
+                    "home": match.home_team.name if match.home_team else "Casa",
+                    "away": match.away_team.name if match.away_team else "Ospiti",
+                }
+                rows = (
+                    session.query(MatchPlayer)
+                    .filter_by(match_id=self._match_id)
+                    .order_by(MatchPlayer.number.asc())
+                    .all()
+                )
+                if rows:
+                    for r in rows:
+                        player = (
+                            session.query(Player).filter_by(id=r.player_id).first()
+                            if r.player_id
+                            else None
+                        )
+                        name = (
+                            f"{player.last_name} {player.first_name or ''}".strip()
+                            if player
+                            else ""
+                        )
+                        self._rosters[
+                            "home" if r.team_id == match.home_team_id else "away"
+                        ].append(
+                            {
+                                "player_id": r.player_id,
+                                "number": int(r.number or 0),
+                                "name": name,
+                                "first_name": (player.first_name or "") if player else "",
+                                "role": (player.role or "") if player else "",
+                                "is_libero": bool(r.is_libero),
+                                "is_starter": bool(r.is_starter),
+                            }
+                        )
+                else:
+                    # Nuovo incontro senza roster: usa la rosa delle squadre
+                    num_default_starters = {"home": 0, "away": 0}
+                    for side_key, team_id in (
+                        ("home", match.home_team_id),
+                        ("away", match.away_team_id),
+                    ):
+                        if team_id is None:
+                            continue
+                        squad = (
+                            session.query(Player)
+                            .filter_by(team_id=team_id)
+                            .order_by(Player.number.asc())
+                            .all()
+                        )
+                        for p in squad:
+                            num = int(p.number or 0)
+                            self._rosters[side_key].append(
+                                {
+                                    "player_id": int(p.id),
+                                    "number": num,
+                                    "name": f"{p.last_name} {p.first_name or ''}".strip(),
+                                    "first_name": p.first_name or "",
+                                    "role": p.role or "",
+                                    "is_libero": bool(p.is_libero),
+                                    "is_starter": (num_default_starters[side_key] < 6),
+                                }
+                            )
+                            if not p.is_libero:
+                                num_default_starters[side_key] += 1
+        except Exception:
+            logger.exception("Wizard: errore caricamento roster")
+        self._fill_formation_combos()
+
+    def _fill_formation_combos(self):
+        # Popola le combo formazioni: titolari se esistono, altrimenti auto-assegnazione
+        for side in ("home", "away"):
+            roster = self._rosters[side]
+            entries = [f"#{p['number']} {p['name']}".strip() for p in roster]
+            starters = [p for p in roster if p["is_starter"]]
+            start_nums = [p for p in starters if not p["is_libero"]][:6]
+            liberos = [p for p in roster if p["is_libero"]]
+            for idx, combo in enumerate(self._team_combos[side]):
+                combo.blockSignals(True)
+                combo.clear()
+                for p in roster:
+                    combo.addItem(
+                        f"#{p['number']} {p['name']}".strip(),
+                        int(p["number"]),
+                    )
+                chosen = None
+                if idx < len(start_nums):
+                    chosen = start_nums[idx]["number"]
+                combo.setCurrentIndex(
+                    max(0, combo.findData(chosen)) if chosen is not None else -1
+                )
+                combo.blockSignals(False)
+            libero_combo = self._libero_combos[side]
+            libero_combo.blockSignals(True)
+            libero_combo.clear()
+            libero_combo.addItem("—", None)
+            for p in roster:
+                libero_combo.addItem(
+                    f"#{p['number']} {p['name']}".strip(), int(p["number"])
+                )
+            if liberos:
+                libero_combo.setCurrentIndex(
+                    max(0, libero_combo.findData(int(liberos[0]["number"])))
+                )
+            libero_combo.blockSignals(False)
+        self._update_rotation_preview()
+        self._push_formations_to_visual()
+
+    def _manage_roster(self, side: str):
+        """Apre la gestione rosa: aggiunta giocatori on-the-fly."""
+        team_id = self._team_ids.get(side)
+        if self.db is None or team_id is None:
+            QMessageBox.information(
+                self,
+                "Rosa",
+                "Seleziona prima un incontro.",
+            )
+            return
+        dialog = _TeamRosterDialog(self.db, team_id, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._load_rosters()
+            self._update_rotation_preview()
+
+    def add_player_to_squad(
+        self, side: str, number: int, first_name: str, last_name: str,
+        role: str = "", is_libero: bool = False,
+    ) -> bool:
+        """Aggiunge un giocatore alla rosa della squadra (usato da _TeamRosterDialog)."""
+        team_id = self._team_ids.get(side)
+        if self.db is None or team_id is None:
+            return False
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Player
+
+                exists = (
+                    session.query(Player)
+                    .filter_by(team_id=team_id, number=int(number))
+                    .first()
+                )
+                if exists is not None:
+                    return False
+                session.add(
+                    Player(
+                        team_id=team_id,
+                        number=int(number),
+                        first_name=first_name.strip() or None,
+                        last_name=last_name.strip() or None,
+                        role=role.strip() or None,
+                        is_libero=bool(is_libero),
+                    )
+                )
+            return True
+        except Exception:
+            logger.exception("Wizard: errore aggiunta giocatore")
+            return False
+
+    # ---- Page 2: formations ----
+    def _build_formations_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.addWidget(QLabel("<b>2) Formazioni iniziali</b>"))
+
+        mode_row = QHBoxLayout()
+        self._formation_mode_btn = QPushButton("Passa a modalità testuale")
+        self._formation_mode_btn.clicked.connect(self._toggle_formation_mode)
+        mode_row.addWidget(self._formation_mode_btn)
+        mode_row.addStretch()
+        v.addLayout(mode_row)
+
+        h = QHBoxLayout()
+        self._team_combos: dict[str, list[QComboBox]] = {"home": [], "away": []}
+        self._libero_combos: dict[str, QComboBox] = {}
+        self._visual_editors: dict[str, VisualFormationEditor] = {}
+        self._formation_stacks: dict[str, QStackedWidget] = {}
+        for side, title in (("home", "Casa"), ("away", "Ospiti")):
+            stack = QStackedWidget()
+            editor = VisualFormationEditor(
+                side, self._team_names.get(side, title)
+            )
+            editor.changed.connect(
+                lambda _checked=False, s=side: self._on_visual_changed(s)
+            )
+            self._visual_editors[side] = editor
+            stack.addWidget(editor)
+
+            box = QGroupBox(title)
+            form = QFormLayout(box)
+            for i in range(6):
+                combo = QComboBox()
+                self._team_combos[side].append(combo)
+                form.addRow(f"P{i + 1}", combo)
+            libero = QComboBox()
+            self._libero_combos[side] = libero
+            form.addRow("Libero", libero)
+            stack.addWidget(box)
+            self._formation_stacks[side] = stack
+            h.addWidget(stack, 1)
+        v.addLayout(h, 1)
+
+        hint = QLabel(
+            "Modalità visuale: trascina i giocatori sul campo e sul posto "
+            "\"Libero\"; usa il pulsante \"Passa a modalità testuale\" per i menu "
+            "a tendina. I titolari vengono preimpostati dal roster; modifica con "
+            "i menu a tendina. Se la rosa è vuota, aggiungi i giocatori con i "
+            "pulsanti 'Rosa Casa…' / 'Rosa Ospiti…'."
+        )
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+
+        roster_row = QHBoxLayout()
+        roster_row.addStretch()
+        btn_roster_home = QPushButton("Rosa Casa…")
+        btn_roster_home.clicked.connect(
+            lambda _checked=False: self._manage_roster("home")
+        )
+        btn_roster_away = QPushButton("Rosa Ospiti…")
+        btn_roster_away.clicked.connect(
+            lambda _checked=False: self._manage_roster("away")
+        )
+        roster_row.addWidget(btn_roster_home)
+        roster_row.addWidget(btn_roster_away)
+        v.addLayout(roster_row)
+        return page
+
+    def _toggle_formation_mode(self):
+        # Switch every side between the visual editor (index 0) and the
+        # textual combos (index 1); combos stay the source of truth.
+        going_visual = self._formation_stacks["home"].currentIndex() != 0
+        if going_visual:
+            self._push_formations_to_visual()
+        for stack in self._formation_stacks.values():
+            stack.setCurrentIndex(0 if going_visual else 1)
+        self._formation_mode_btn.setText(
+            "Passa a modalità testuale" if going_visual
+            else "Passa a modalità visuale"
+        )
+
+    def _on_visual_changed(self, side: str):
+        # Mirror the visual editor state into the combos, then re-validate.
+        editor = self._visual_editors[side]
+        lineup, libero = editor.state()
+        for idx, combo in enumerate(self._team_combos[side]):
+            num = lineup.get(f"P{idx + 1}")
+            combo.blockSignals(True)
+            combo.setCurrentIndex(
+                max(0, combo.findData(num)) if num is not None else -1
+            )
+            combo.blockSignals(False)
+        libero_combo = self._libero_combos[side]
+        libero_combo.blockSignals(True)
+        if libero is None:
+            libero_combo.setCurrentIndex(max(0, libero_combo.findData(None)))
+        else:
+            libero_combo.setCurrentIndex(max(0, libero_combo.findData(libero)))
+        libero_combo.blockSignals(False)
+        self._update_nav()
+
+    def _push_formations_to_visual(self):
+        # Re-seed the visual editors from roster + combos (source of truth).
+        if not getattr(self, "_visual_editors", None):
+            return
+        for side in ("home", "away"):
+            editor = self._visual_editors[side]
+            editor.set_roster(self._rosters.get(side, []))
+            editor.set_state(
+                self._current_lineup(side),
+                self._libero_combos[side].currentData(),
+            )
+
+    # ---- Page 3: video ----
+    def _build_video_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.addWidget(QLabel("<b>3) Sorgente video</b>"))
+        self.radio_no_video = QRadioButton("Nessun video")
+        self.radio_file = QRadioButton("Video salvato")
+        self.radio_webcam = QRadioButton("Webcam locale")
+        self.radio_ip = QRadioButton("Stream IP")
+        self.radio_no_video.setChecked(True)
+        for r in (
+            self.radio_no_video,
+            self.radio_file,
+            self.radio_webcam,
+            self.radio_ip,
+        ):
+            v.addWidget(r)
+        path_row = QHBoxLayout()
+        self.video_path_edit = QLineEdit()
+        self.video_path_edit.setEnabled(False)
+        btn_browse = QPushButton("Sfoglia…")
+        btn_browse.clicked.connect(self._browse_video)
+        path_row.addWidget(QLabel("File:"), 0)
+        path_row.addWidget(self.video_path_edit, 1)
+        path_row.addWidget(btn_browse)
+        v.addLayout(path_row)
+        url_row = QHBoxLayout()
+        self.stream_url_edit = QLineEdit()
+        self.stream_url_edit.setEnabled(False)
+        url_row.addWidget(QLabel("URL:"), 0)
+        url_row.addWidget(self.stream_url_edit, 1)
+        v.addLayout(url_row)
+        self.radio_file.toggled.connect(
+            lambda on: self.video_path_edit.setEnabled(on)
+        )
+        self.radio_ip.toggled.connect(
+            lambda on: self.stream_url_edit.setEnabled(on)
+        )
+        v.addStretch()
+        return page
+
+    def _browse_video(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Seleziona video", "", "Video (*.mp4 *.avi *.mkv *.mov *.m4v *.webm)"
+        )
+        if path:
+            self.video_path_edit.setText(path)
+            self.radio_file.setChecked(True)
+
+    # ---- Page 4: rotation ----
+    def _build_rotation_page(self) -> QWidget:
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.addWidget(QLabel("<b>4) Rotazione del set e squadra al servizio</b>"))
+        serve_row = QHBoxLayout()
+        serve_row.addWidget(QLabel("Servono:"))
+        self.radio_serve_home = QRadioButton(self._team_names.get("home", "Casa"))
+        self.radio_serve_away = QRadioButton(self._team_names.get("away", "Ospiti"))
+        self.radio_serve_home.setChecked(True)
+        serve_row.addWidget(self.radio_serve_home)
+        serve_row.addWidget(self.radio_serve_away)
+        serve_row.addStretch()
+        v.addLayout(serve_row)
+        rot_row = QHBoxLayout()
+        rot_row.addWidget(QLabel("Rotazione:"))
+        self.rotation_combo = QComboBox()
+        for n in range(1, 7):
+            self.rotation_combo.addItem(str(n), n)
+        rot_row.addWidget(self.rotation_combo)
+        self.chk_skip_rotation = QCheckBox("Salta (usa rotazione 1)")
+        self.chk_skip_rotation.toggled.connect(self.rotation_combo.setDisabled)
+        rot_row.addWidget(self.chk_skip_rotation)
+        rot_row.addStretch()
+        v.addLayout(rot_row)
+        self.rotation_preview = QLabel("")
+        self.rotation_preview.setWordWrap(True)
+        v.addWidget(self.rotation_preview)
+        v.addStretch()
+        self.rotation_combo.currentIndexChanged.connect(
+            lambda _idx: self._update_rotation_preview()
+        )
+        self.radio_serve_home.toggled.connect(
+            lambda _on: self._update_rotation_preview()
+        )
+        return page
+
+    def _current_lineup(self, side: str) -> dict[str, int]:
+        # Legge la lineup dalle combo della pagina formazioni
+        lineup = {}
+        for idx, combo in enumerate(self._team_combos[side]):
+            num = combo.currentData()
+            lineup[f"P{idx + 1}"] = int(num) if num is not None else None
+        return lineup
+
+    def _update_rotation_preview(self):
+        # Anteprima: chi serve e disposizione dopo la rotazione scelta
+        if self._match_id is None:
+            self.rotation_preview.setText("")
+            return
+        side = "home" if self.radio_serve_home.isChecked() else "away"
+        lineup = self._current_lineup(side)
+        rot = 1 if self.chk_skip_rotation.isChecked() else int(
+            self.rotation_combo.currentData() or 1
+        )
+        rotated = dict(lineup)
+        for _ in range(max(0, rot - 1)):
+            rotated = rotate_lineup_clockwise(rotated)
+        preview = "  ".join(
+            f"P{i}:{rotated.get(f'P{i}', '?')}" for i in range(1, 7)
+        )
+        server = rotated.get("P1", "?")
+        self.rotation_preview.setText(
+            f"<b>{self._team_names[side]}</b> — Rotazione {rot}<br>"
+            f"{preview}<br>Serve: <b>#{server}</b>"
+        )
+
+    # ---- Navigation ----
+    def _go_back(self):
+        idx = self._stack.currentIndex()
+        if idx > 0:
+            self._stack.setCurrentIndex(idx - 1)
+        self._update_nav()
+
+    def _go_next(self):
+        idx = self._stack.currentIndex()
+        if idx == 3:
+            self.accept()
+            return
+        self._stack.setCurrentIndex(idx + 1)
+        self._update_nav()
+
+    def _update_nav(self):
+        idx = self._stack.currentIndex()
+        self.btn_back.setVisible(idx > 0)
+        self.btn_next.setText("Fine ✓" if idx == 3 else "Avanti →")
+        self.btn_next.setEnabled(
+            (idx != 0 or self._match_id is not None)
+            and (idx != 1 or self._formations_valid())
+        )
+
+    def _formations_valid(self) -> bool:
+        for side in ("home", "away"):
+            lineup = self._current_lineup(side)
+            if any(v is None for v in lineup.values()):
+                return False
+        return True
+
+    # ---- Payload ----
+    def build_payload(self) -> dict:
+        """Costruisce il payload compatibile con load_match_context."""
+        if self._match_id is None:
+            return {}
+        serving_side = "home" if self.radio_serve_home.isChecked() else "away"
+        rot = 1 if self.chk_skip_rotation.isChecked() else int(
+            self.rotation_combo.currentData() or 1
+        )
+        lineups = {
+            "home": self._current_lineup("home"),
+            "away": self._current_lineup("away"),
+        }
+        rotated = dict(lineups[serving_side])
+        for _ in range(max(0, rot - 1)):
+            rotated = rotate_lineup_clockwise(rotated)
+        lineups[serving_side] = rotated
+        liberos = {
+            side: (
+                int(self._libero_combos[side].currentData())
+                if self._libero_combos[side].currentData() is not None
+                else None
+            )
+            for side in ("home", "away")
+        }
+        teams = {}
+        for side in ("home", "away"):
+            number_map = {}
+            for p in self._rosters[side]:
+                if p["number"] is None or p["player_id"] is None:
+                    continue
+                num = str(int(p["number"]))
+                number_map[num] = int(p["player_id"])
+                number_map[num.zfill(2)] = int(p["player_id"])
+            teams[side] = {
+                "id": self._team_ids[side],
+                "name": self._team_names[side],
+                "lineup": lineups[side],
+                "libero": liberos[side],
+                "number_to_player_id": number_map,
+            }
+        video_path = None
+        video_type = "none"
+        if self.radio_file.isChecked():
+            video_path = self.video_path_edit.text().strip() or None
+            video_type = "file"
+        elif self.radio_ip.isChecked():
+            video_path = self.stream_url_edit.text().strip() or None
+            video_type = "ip"
+        elif self.radio_webcam.isChecked():
+            video_type = "webcam"
+        return {
+            "match_id": int(self._match_id),
+            "set_number": 1,
+            "score_home": 0,
+            "score_away": 0,
+            "status": "in_progress",
+            "video_path": video_path,
+            "video_type": video_type,
+            "video_source": video_path,
+            "video_offset_seconds": 0.0,
+            "home_team": teams["home"],
+            "away_team": teams["away"],
+            "initial_serving_side": serving_side,
+            "initial_rotation": rot,
+        }
+
+
 class ScoutPanel(QWidget):
     """Schermata Scouting Live con doppio campo allineato."""
 
     set_finished = pyqtSignal(dict)
     back_requested = pyqtSignal()
+    wizard_video_requested = pyqtSignal(str, str)  # (video_type, video_source)
 
     SKILL_CODES = {
         "Battuta": "S",
@@ -438,7 +1552,7 @@ class ScoutPanel(QWidget):
         "FU": "F", "FH": "F", "F": "F",
     }
 
-    DATA_VOLLEY_EVALUATIONS = {"#", "+", "!", "-", "=", "/"}
+    DATA_VOLLEY_EVALUATIONS = {"#", "+", "!", "-", "=", "/", "*"}
 
     HISTORY_KIND_POINT = "PT"
     HISTORY_KIND_SKILL = "SK"
@@ -477,6 +1591,8 @@ class ScoutPanel(QWidget):
         self.preferred_video_screen_index = self._load_video_screen_index()
         self.history_records = []
         self.timeouts_used = {"home": 0, "away": 0}
+        self.subs_used = {"home": 0, "away": 0}
+        self.challenges_used = {"home": 0, "away": 0}
         self._compilation_worker = None
         self._compilation_progress = None
         QApplication.instance().aboutToQuit.connect(self._stop_compilation_worker)
@@ -499,13 +1615,23 @@ class ScoutPanel(QWidget):
         self.initial_service_selected = False
 
         self._serve_mode_active = False
+        self._click_scout: dict | None = None
+        self._serve_flow_engaged = False
+        self._tactical_view_active = False
         self._reception_active = False
         self._serve_zone_start = None
         self._serve_zone_start_side = None
         self._serve_zone_end = None
         self._serve_zone_end_side = None
         self._serve_start_overlay_pos = None
+        self._serve_start_user_set = False
         self._serve_receiver = None
+
+        self._serve_clock_remaining = 0.0
+        self._serve_clock_expired = False
+        self.serve_clock = QTimer(self)
+        self.serve_clock.setInterval(100)
+        self.serve_clock.timeout.connect(self._on_serve_clock_tick)
 
         self._attack_mode_active = False
         self._attack_side = None
@@ -519,9 +1645,15 @@ class ScoutPanel(QWidget):
             "home": None,
             "away": None,
         }
-        self._libero_active_player: dict[str, str | None] = {
+        # Per-side libero bookkeeping: None or the memorized pairing
+        # {"player": <replaced number>, "pos": <original slot P1..P6>}
+        self._libero_active_player: dict[str, dict | None] = {
             "home": None,
             "away": None,
+        }
+        self._setter_hint_shown: dict[str, bool] = {
+            "home": False,
+            "away": False,
         }
         self._original_libero: dict[str, str | None] = {
             "home": None,
@@ -690,9 +1822,39 @@ class ScoutPanel(QWidget):
         self.timeout_home_label.setStyleSheet("font-weight: bold; font-size: 11px;")
         self.timeout_away_label = QLabel("TO Ospiti: 0/2")
         self.timeout_away_label.setStyleSheet("font-weight: bold; font-size: 11px;")
+        self.subs_home_label = QLabel("SUB Casa: 0/8")
+        self.subs_home_label.setStyleSheet("font-weight: bold; font-size: 11px;")
+        self.subs_away_label = QLabel("SUB Ospiti: 0/8")
+        self.subs_away_label.setStyleSheet("font-weight: bold; font-size: 11px;")
+        self.challenges_home_label = QLabel("CH Casa: 0/2")
+        self.challenges_home_label.setStyleSheet("font-weight: bold; font-size: 11px;")
+        self.challenges_away_label = QLabel("CH Ospiti: 0/2")
+        self.challenges_away_label.setStyleSheet("font-weight: bold; font-size: 11px;")
+        self.serve_clock_label = QLabel("")
+        self.serve_clock_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.serve_clock_label.setVisible(False)
+        self.serve_clock_label.setStyleSheet(
+            "font-weight: bold; font-size: 11px; color: #ECFDF5;"
+            "background-color: #065F46; border: none;"
+            "border-radius: 8px; padding: 3px 8px;"
+        )
+        self.court_change_label = QLabel("⚠️ Cambio campo (8 punti nel 5° set)")
+        self.court_change_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.court_change_label.setVisible(False)
+        self.court_change_label.setStyleSheet(
+            "font-weight: bold; font-size: 12px; color: #FEE2E2;"
+            "background-color: #7F1D1D; border: none;"
+            "border-radius: 8px; padding: 3px 10px;"
+        )
         timeout_layout.addStretch()
         timeout_layout.addWidget(self.timeout_home_label)
         timeout_layout.addWidget(self.timeout_away_label)
+        timeout_layout.addWidget(self.subs_home_label)
+        timeout_layout.addWidget(self.subs_away_label)
+        timeout_layout.addWidget(self.challenges_home_label)
+        timeout_layout.addWidget(self.challenges_away_label)
+        timeout_layout.addWidget(self.serve_clock_label)
+        timeout_layout.addWidget(self.court_change_label)
         timeout_layout.addStretch()
         layout.addLayout(timeout_layout)
 
@@ -716,6 +1878,10 @@ class ScoutPanel(QWidget):
             self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack)
         )
         self.btn_undo.clicked.connect(self._undo_last_rally)
+
+        self.shortcut_undo = QShortcut(QKeySequence("Ctrl+Z"), self)
+        self.shortcut_undo.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        self.shortcut_undo.activated.connect(self._undo_last_rally)
 
         self.btn_finish_set = QPushButton("Fine Set")
         self.btn_finish_set.setIcon(
@@ -763,6 +1929,25 @@ class ScoutPanel(QWidget):
         )
         self.action_sub_away.triggered.connect(
             lambda: self._register_substitution("away")
+        )
+        self.set_actions_menu.addSeparator()
+        self.action_challenge_home = self.set_actions_menu.addAction(
+            "Challenge Casa"
+        )
+        self.action_challenge_away = self.set_actions_menu.addAction(
+            "Challenge Ospiti"
+        )
+        self.action_challenge_home.triggered.connect(
+            lambda: self._register_challenge("home")
+        )
+        self.action_challenge_away.triggered.connect(
+            lambda: self._register_challenge("away")
+        )
+        self.action_court_change = self.set_actions_menu.addAction(
+            "Cambio campo"
+        )
+        self.action_court_change.triggered.connect(
+            lambda: self._register_court_change()
         )
 
         self.set_actions_menu.addSeparator()
@@ -973,6 +2158,10 @@ class ScoutPanel(QWidget):
         )
         self.btn_formazioni.clicked.connect(self._open_formation_editor)
         reception_row.addWidget(self.btn_formazioni)
+        self.btn_edit_lineups = QPushButton("Formazioni")
+        self.btn_edit_lineups.setToolTip("Imposta titolari e libero del set corrente")
+        self.btn_edit_lineups.clicked.connect(self._edit_lineups)
+        reception_row.addWidget(self.btn_edit_lineups)
 
         self.btn_toggle_court_view = QPushButton("Vista formazione")
         self.btn_toggle_court_view.setCheckable(True)
@@ -1002,7 +2191,7 @@ class ScoutPanel(QWidget):
         self._attack_eval_label.setVisible(False)
         self._attack_eval_label.setStyleSheet(f"font-weight: bold; color: {theme.TEXT};")
         reception_row.addWidget(self._attack_eval_label)
-        for eval_code in ["#", "+", "!", "/", "-", "="]:
+        for eval_code in ["*", "#", "+", "!", "/", "-", "="]:
             btn = QPushButton(eval_code)
             btn.setFixedSize(34, 34)
             btn.setVisible(False)
@@ -1011,6 +2200,28 @@ class ScoutPanel(QWidget):
             btn.clicked.connect(lambda checked, e=eval_code: self._on_attack_eval_clicked(e))
             reception_row.addWidget(btn)
             self._attack_eval_buttons.append(btn)
+
+        # Click & Scout: generic evaluation bar (hidden at rest)
+        self._click_scout_eval_bar = QWidget()
+        cs_eval_layout = QHBoxLayout(self._click_scout_eval_bar)
+        cs_eval_layout.setContentsMargins(0, 0, 0, 0)
+        cs_eval_layout.setSpacing(4)
+        self._click_scout_eval_label = QLabel("")
+        self._click_scout_eval_label.setStyleSheet("font-weight: bold;")
+        cs_eval_layout.addWidget(self._click_scout_eval_label)
+        self._click_scout_eval_buttons = []
+        for eval_code in ("#", "+", "!", "-", "=", "/"):
+            cs_btn = QPushButton(eval_code)
+            cs_btn.setFixedSize(34, 34)
+            cs_btn.setStyleSheet(theme.eval_button_qss(eval_code))
+            cs_btn.setToolTip(self.EVAL_LABELS.get(eval_code, ""))
+            cs_btn.clicked.connect(
+                lambda _checked=False, code=eval_code: self._on_click_scout_eval_selected(code)
+            )
+            cs_eval_layout.addWidget(cs_btn)
+            self._click_scout_eval_buttons.append(cs_btn)
+        reception_row.addWidget(self._click_scout_eval_bar)
+        self._click_scout_eval_bar.setVisible(False)
 
         self._serve_zone_buttons = []
         self._serve_zone_label = QLabel("  Zona battuta:")
@@ -1066,6 +2277,7 @@ class ScoutPanel(QWidget):
         self.code_input = QLineEdit()
         self.code_input.setPlaceholderText("Inserisci codice DataVolley (es: a12S#61)")
         self.code_input.returnPressed.connect(self._register_datavolley_code)
+        self.code_input.installEventFilter(self)
         code_input_row.addWidget(self.code_input, 1)
 
         self.btn_send_code = QPushButton("Invia codice")
@@ -1137,6 +2349,10 @@ class ScoutPanel(QWidget):
 
         self.video_group_layout.addLayout(video_actions_row)
         history_side_layout.addWidget(self.video_group)
+        self.btn_load_video = QPushButton("Carica video")
+        self.btn_load_video.clicked.connect(self._load_video_file)
+        history_side_layout.addWidget(self.btn_load_video)
+        self._update_video_group_visibility()
 
         self.codes_group = QGroupBox("Cronologia")
         history_layout = QVBoxLayout(self.codes_group)
@@ -1179,6 +2395,7 @@ class ScoutPanel(QWidget):
             self._open_events_context_menu
         )
         self.events_list.cellDoubleClicked.connect(self._on_event_cell_double_clicked)
+        self.events_list.itemSelectionChanged.connect(self._on_event_selection_changed)
         font = QFont("Monospace", 8)
         font.setStyleHint(QFont.StyleHint.Monospace)
         self.events_list.setFont(font)
@@ -1319,6 +2536,20 @@ class ScoutPanel(QWidget):
     def eventFilter(self, obj, event):
         if obj is self.courts_container and event.type() == event.Type.Resize:
             self.serve_overlay.setGeometry(self.courts_container.rect())
+        # Ctrl+Z: a focused QLineEdit consumes it via ShortcutOverride, so the
+        # QShortcut never fires; intercept the key press before the line edit.
+        # getattr guard: this filter also handles courts_container events that
+        # can arrive before code_input exists during _setup_ui.
+        code_input = getattr(self, "code_input", None)
+        if (
+            code_input is not None
+            and obj is code_input
+            and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Z
+            and (event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        ):
+            self._undo_last_rally()
+            return True
         return super().eventFilter(obj, event)
 
     def _on_video_screen_selector_changed(self, _index: int):
@@ -1398,6 +2629,47 @@ class ScoutPanel(QWidget):
             self.btn_video_move_monitor.setEnabled(can_move_monitor)
         if hasattr(self, "btn_video_dock"):
             self.btn_video_dock.setEnabled(has_video and detached)
+
+        self._update_video_group_visibility()
+
+    def _update_video_group_visibility(self):
+        # Nasconde il box Video quando nessuna sorgente è collegata
+        if not hasattr(self, "video_group"):
+            return
+        connected = bool(self.video_source_info.get("type"))
+        self.video_group.setVisible(connected)
+        if hasattr(self, "btn_load_video"):
+            self.btn_load_video.setVisible(not connected)
+
+    def _load_video_file(self):
+        # Carica un file video per la partita quando nessuna sorgente è collegata
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Carica video",
+            "",
+            "Video (*.mp4 *.avi *.mkv *.mov *.webm *.flv *.m4v);;Tutti i file (*)",
+        )
+        if not path:
+            return
+        widget = self.video_widget
+        if widget is None or not hasattr(widget, "connect_current_source"):
+            QMessageBox.information(self, "Video", "Modulo video non disponibile.")
+            return
+        idx = widget.source_type.findData("file")
+        if idx >= 0:
+            widget.source_type.setCurrentIndex(idx)
+        widget.source_input.setText(path)
+        ok = widget.connect_current_source(force_reconnect=True)
+        if not ok:
+            QMessageBox.warning(
+                self, "Video", "Impossibile caricare il video selezionato."
+            )
+            return
+        self._persist_current_match_video_path(path)
+        if self.current_context is not None:
+            self.current_context["video_path"] = path
+        self._refresh_video_mode_badge()
+        self._update_video_group_visibility()
 
     def _detach_video_to_window(self):
         # Sposta il video in una finestra esterna
@@ -1561,6 +2833,7 @@ class ScoutPanel(QWidget):
         # Aggiorna il badge della modalità video
         source_type = str(self.video_source_info.get("type", "") or "").strip().lower()
         connected = bool(source_type)
+        self._update_video_group_visibility()
 
         if not connected:
             self._set_video_mode_badge("Video: OFF", theme.BG_PANEL)
@@ -2224,7 +3497,7 @@ class ScoutPanel(QWidget):
         for key in sorted(self.point_outcome_map.keys()):
             value = str(self.point_outcome_map.get(key, "none")).strip().lower()
             if value in {"self", "opponent", "none"} and re.fullmatch(
-                r"[SREABDF\*][#\+!\-=/]", key
+                r"[SREABDF\*][#\+!\-=/*]", key
             ):
                 lines.append(f"{key}|{value}")
 
@@ -3139,6 +4412,7 @@ class ScoutPanel(QWidget):
                 self._exit_serve_mode()
             if self._attack_mode_active:
                 self._exit_attack_mode()
+            self._reset_click_scout()
             self.code_input.clear()
             self._clear_player_highlight()
             event.accept()
@@ -3573,6 +4847,7 @@ class ScoutPanel(QWidget):
             self.away_court.set_highlight_player(player_number)
 
     def _populate_court_from_lineup(self):
+        self._tactical_view_active = False
         import json
         match_id = self.current_context.get("match_id")
         set_number = self.current_context.get("set_number")
@@ -3615,6 +4890,114 @@ class ScoutPanel(QWidget):
         except Exception as e:
             logger.exception("Errore popolamento campo da formazione")
 
+    def _edit_lineups(self):
+        """Imposta titoli e libero del set corrente per entrambe le squadre."""
+        if self.db is None or not self.current_context:
+            QMessageBox.information(
+                self, "Formazioni", "Nessuna partita caricata: apri una partita prima."
+            )
+            return
+        home_data = self.current_context.setdefault("home_team", {})
+        away_data = self.current_context.setdefault("away_team", {})
+        home_roster = self._load_roster_for_team(home_data.get("id"))
+        away_roster = self._load_roster_for_team(away_data.get("id"))
+
+        dialog = LineupSetupDialog(
+            home_data.get("name", "Casa"),
+            away_data.get("name", "Trasferta"),
+            home_roster,
+            away_roster,
+            home_data.get("lineup", {}) or {},
+            away_data.get("lineup", {}) or {},
+            home_libero=home_data.get("libero"),
+            away_libero=away_data.get("libero"),
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self._apply_lineups(
+            dialog.home_lineup(),
+            dialog.away_lineup(),
+            dialog.home_libero(),
+            dialog.away_libero(),
+        )
+
+    def _load_roster_for_team(self, team_id) -> list[dict]:
+        """Carica la rosa {number, name, is_libero} di una squadra dal DB."""
+        if self.db is None or team_id in (None, ""):
+            return []
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import Player
+                players = (
+                    session.query(Player)
+                    .filter_by(team_id=int(team_id))
+                    .order_by(Player.number.asc())
+                    .all()
+                )
+                roster = []
+                for p in players:
+                    if p.number is None:
+                        continue
+                    roster.append(
+                        {
+                            "number": int(p.number),
+                            "name": (p.last_name or p.first_name or "").strip(),
+                            "is_libero": bool(p.is_libero),
+                        }
+                    )
+                return roster
+        except Exception:
+            logger.exception("Caricamento rosa per formazioni titolari")
+            return []
+
+    @staticmethod
+    def _normalized_libero_number(value) -> int | str | None:
+        num = normalize_lineup_number(value)
+        if num is None:
+            return None
+        try:
+            return int(num)
+        except Exception:
+            return num
+
+    def _apply_lineups(
+        self,
+        home_lu: dict,
+        away_lu: dict,
+        home_lib=None,
+        away_lib=None,
+    ):
+        """Applica titoli e libero al contesto, salva nel set e ridipinge i campi."""
+        if self.db is None or not self.current_context:
+            return
+        home_data = self.current_context.setdefault("home_team", {})
+        away_data = self.current_context.setdefault("away_team", {})
+        home_lu = dict(home_lu or {})
+        away_lu = dict(away_lu or {})
+        home_data["lineup"] = home_lu
+        away_data["lineup"] = away_lu
+        home_data["libero"] = self._normalized_libero_number(home_lib)
+        away_data["libero"] = self._normalized_libero_number(away_lib)
+
+        self._save_lineups_to_db()
+        self._populate_court_from_lineup()
+        # _populate_court_from_lineup non sovrascrive current_context quando
+        # il DB è vuoto: ripulisce direttamente i lati azzerati.
+        if not home_lu:
+            self.home_court.update_lineup(
+                home_data.get("name", "Casa"), {}, libero=home_data.get("libero")
+            )
+        if not away_lu:
+            self.away_court.update_lineup(
+                away_data.get("name", "Trasferta"), {}, libero=away_data.get("libero")
+            )
+        self._refresh_view()
+        self.subtitle.setText(
+            "Formazioni aggiornate: "
+            f"{len(home_lu)} titolari casa, {len(away_lu)} titolari ospiti."
+        )
+
     def _ensure_set_with_events(self):
         match_id = self.current_context.get("match_id")
         set_number = int(self.current_context.get("set_number", 1) or 1)
@@ -3647,6 +5030,12 @@ class ScoutPanel(QWidget):
 
     def _apply_point_logic(self, side: str) -> dict:
         # Applica la logica punto e side-out
+        # Rally boundary: drop the last-actor highlight (kept during a rally,
+        # must never leak into the next one).
+        self._tactical_view_active = False
+        self._clear_player_highlight()
+        if getattr(self, "court_change_label", None) is not None and self.court_change_label.isVisible():
+            self.court_change_label.setVisible(False)
         score_key = "score_home" if side == "home" else "score_away"
         self.current_context[score_key] = self.current_context.get(score_key, 0) + 1
 
@@ -3668,13 +5057,36 @@ class ScoutPanel(QWidget):
             else self.current_context.get("away_team", {}).get("name", "Ospiti")
         )
 
+        set_number = int(self.current_context.get("set_number", 1) or 1)
+        combined = int(self.current_context.get("score_home", 0)) + int(
+            self.current_context.get("score_away", 0)
+        )
+        court_change = set_number == 5 and combined == 8
+        if court_change:
+            self._notify_court_change()
+
+        self._autosave_live_state()
+
         return {
             "side": side,
             "team_name": team_name,
             "sideout": sideout,
             "score_home": int(self.current_context.get("score_home", 0)),
             "score_away": int(self.current_context.get("score_away", 0)),
+            "court_change": court_change,
         }
+
+    def _notify_court_change(self):
+        # Avviso cambio campo a 8 punti combinati nel 5° set (tie-break)
+        combined = int(self.current_context.get("score_home", 0)) + int(
+            self.current_context.get("score_away", 0)
+        )
+        self.subtitle.setText(
+            f"⚠️ Cambio campo (8 punti nel 5° set) — {combined} punti totali."
+        )
+        if hasattr(self, "court_change_label"):
+            self.court_change_label.setVisible(True)
+            QTimer.singleShot(5000, self.court_change_label.hide)
 
     def _register_datavolley_code(self):
         # Registra un codice DataVolley inserito
@@ -3709,6 +5121,11 @@ class ScoutPanel(QWidget):
             if hasattr(self, "code_input"):
                 self.code_input.setFocus()
             return
+
+        # Serve committed: stop the 8s clock (aces, service faults and hand-typed
+        # S codes never pass through _exit_serve_mode)
+        if parsed.get("skill") == "S":
+            self._stop_serve_clock()
 
         side = parsed.get("team_side", "home")
         self._highlight_player_on_courts(side, parsed.get("player_number"))
@@ -3777,6 +5194,10 @@ class ScoutPanel(QWidget):
             score_away=score_away,
             set_number=set_number,
         )
+
+        if skill == "S" and point_result is None:
+            # Serve committed and rally live: show tactical positions
+            self._tactical_view_active = True
 
         self._refresh_view()
         if event_id is not None:
@@ -3859,6 +5280,8 @@ class ScoutPanel(QWidget):
             self.btn_position_reception.setEnabled(enabled)
         if hasattr(self, "btn_formazioni"):
             self.btn_formazioni.setEnabled(enabled)
+        if hasattr(self, "btn_edit_lineups"):
+            self.btn_edit_lineups.setEnabled(enabled)
 
         if hasattr(self, "code_team_selector"):
             self.code_team_selector.setEnabled(enabled)
@@ -3909,6 +5332,7 @@ class ScoutPanel(QWidget):
             btn.setEnabled(enabled)
 
         self._update_video_layout_controls()
+        self._apply_idle_court_clickability()
 
     def _timeout_limit_per_set(self) -> int:
         # Restituisce il limite di timeout per set
@@ -3927,6 +5351,46 @@ class ScoutPanel(QWidget):
         )
         self.timeout_away_label.setText(
             f"TO Ospiti: {self.timeouts_used.get('away', 0)}/{limit}"
+        )
+        self._update_subs_labels()
+        self._update_challenges_labels()
+
+    def _subs_limit_per_set(self) -> int:
+        # Restituisce il limite di sostituzioni per set (FIVB Rule Tests 2026)
+        try:
+            return max(
+                0, int(self.current_context.get("subs_limit_per_set", 8) or 8)
+            )
+        except Exception:
+            return 8
+
+    def _update_subs_labels(self):
+        # Aggiorna le etichette delle sostituzioni
+        limit = self._subs_limit_per_set()
+        self.subs_home_label.setText(
+            f"SUB Casa: {self.subs_used.get('home', 0)}/{limit}"
+        )
+        self.subs_away_label.setText(
+            f"SUB Ospiti: {self.subs_used.get('away', 0)}/{limit}"
+        )
+
+    def _challenges_limit_per_set(self) -> int:
+        # Restituisce il limite di challenge per set (FIVB Rule Tests 2026)
+        try:
+            return max(
+                0, int(self.current_context.get("challenges_limit_per_set", 2) or 2)
+            )
+        except Exception:
+            return 2
+
+    def _update_challenges_labels(self):
+        # Aggiorna le etichette delle challenge
+        limit = self._challenges_limit_per_set()
+        self.challenges_home_label.setText(
+            f"CH Casa: {self.challenges_used.get('home', 0)}/{limit}"
+        )
+        self.challenges_away_label.setText(
+            f"CH Ospiti: {self.challenges_used.get('away', 0)}/{limit}"
         )
 
     def _update_court_timeouts(self, timeout_home: int, timeout_away: int):
@@ -3965,6 +5429,66 @@ class ScoutPanel(QWidget):
         self.timer_label.setText(self._format_elapsed())
         self._highlight_history_by_current_time()
 
+    def _serve_clock_limit(self) -> int:
+        # Secondi concessi per eseguire la battuta (FIVB 2025-2028: 8s)
+        try:
+            return max(1, int(self.current_context.get("serve_clock_seconds", 8)))
+        except (TypeError, ValueError):
+            return 8
+
+    def _serve_clock_style(self, expired: bool) -> str:
+        # Stile del countdown: verde, poi giallo sotto i 3 secondi, rosso a scadenza
+        if expired:
+            return (
+                "font-weight: bold; font-size: 11px; color: #FEE2E2;"
+                "background-color: #991B1B; border: none;"
+                "border-radius: 8px; padding: 3px 8px;"
+            )
+        remaining = self._serve_clock_remaining
+        color = "#ECFDF5" if remaining > 3.0 else "#FEF3C7"
+        bg = "#065F46" if remaining > 3.0 else "#92400E"
+        return (
+            f"font-weight: bold; font-size: 11px; color: {color};"
+            f"background-color: {bg}; border: none;"
+            "border-radius: 8px; padding: 3px 8px;"
+        )
+
+    def _update_serve_clock_label(self):
+        # Aggiorna il testo e lo stile del countdown di battuta
+        self.serve_clock_label.setText(f"Serve: {self._serve_clock_remaining:.1f}s")
+        self.serve_clock_label.setStyleSheet(
+            self._serve_clock_style(self._serve_clock_expired)
+        )
+
+    def _start_serve_clock(self):
+        # Avvia il countdown di 8 secondi alla battuta
+        self._serve_clock_remaining = float(self._serve_clock_limit())
+        self._serve_clock_expired = False
+        self._update_serve_clock_label()
+        self.serve_clock_label.setVisible(True)
+        self.serve_clock.start()
+
+    def _stop_serve_clock(self):
+        # Ferma e nasconde il countdown di battuta
+        self.serve_clock.stop()
+        self._serve_clock_expired = False
+        self._serve_clock_remaining = 0.0
+        self.serve_clock_label.setVisible(False)
+
+    def _on_serve_clock_tick(self):
+        # Tick del countdown battuta (100ms); nessuna registrazione automatica
+        self._serve_clock_remaining -= 0.1
+        if self._serve_clock_remaining > 0.0:
+            self._update_serve_clock_label()
+            return
+        self._serve_clock_remaining = 0.0
+        self._serve_clock_expired = True
+        self.serve_clock.stop()
+        self.serve_clock_label.setText(
+            f"Serve clock scaduto ({self._serve_clock_limit()}s)"
+        )
+        self.serve_clock_label.setStyleSheet(self._serve_clock_style(True))
+
     def _toggle_timer(self):
         # Avvia o mette in pausa il timer
         if self.timer_running:
@@ -4001,6 +5525,7 @@ class ScoutPanel(QWidget):
             )
             if detected is not None:
                 self.setter_number_by_side[side] = detected
+                self._setter_hint_shown[side] = False
             else:
                 team_id = team_data.get("id")
                 if team_id:
@@ -4009,8 +5534,26 @@ class ScoutPanel(QWidget):
                     if remembered and remembered in lineup_numbers:
                         self.setter_number_by_side[side] = remembered
                         team_data["setter_number"] = remembered
+                        self._setter_hint_shown[side] = False
                         continue
-                self.setter_number_by_side[side] = self._prompt_for_setter(side)
+                # Never open a modal here: this runs on every _refresh_view.
+                # Keep the last known setter, otherwise hint once without
+                # blocking live scouting.
+                if self.setter_number_by_side.get(side) is None:
+                    self._hint_setter_unconfigured(side)
+
+    def _hint_setter_unconfigured(self, side: str):
+        """One-line non-blocking hint when the setter cannot be resolved."""
+        if self._setter_hint_shown.get(side):
+            return
+        self._setter_hint_shown[side] = True
+        team_name = self.current_context.get(f"{side}_team", {}).get(
+            "name", "Casa" if side == "home" else "Ospiti"
+        )
+        self.subtitle.setText(
+            f"Palleggiatore {team_name} non impostato: configura i ruoli "
+            "(pannello Ruoli) per abilitare rotazioni e formazioni."
+        )
 
     def _update_outer_service_hints(self):
         # Aggiorna i suggerimenti servizio esterni
@@ -4147,6 +5690,15 @@ class ScoutPanel(QWidget):
             float(court.y() + center.y()),
         )
 
+    def _click_in_cell(self, side: str, pos_code: str, click_x: float, click_y: float) -> bool:
+        """True se il click cade entro il pallino della cella (niente snap)."""
+        court = self.home_court if side == "home" else self.away_court
+        center = court.get_cell_center(pos_code)
+        if center is None:
+            return False
+        r = getattr(court, "HIT_RADIUS", 22.0)
+        return (click_x - center.x()) ** 2 + (click_y - center.y()) ** 2 <= r * r
+
     def _get_start_overlay_pos(self):
         """Coordinate del punto di partenza (posizione click sul badge) nell'overlay."""
         if self._serve_start_overlay_pos is not None:
@@ -4188,14 +5740,21 @@ class ScoutPanel(QWidget):
             return
 
         self._exit_attack_mode()
+        self._reset_click_scout()
 
         self._serve_mode_active = True
-        self._serve_zone_start = None
+        self._serve_flow_engaged = True
+        self._start_serve_clock()
+        # Single tap: the start is the P1 server position. The player can
+        # still override it via Z1/Z5/Z6 or by clicking his own court.
+        self._serve_zone_start = self._nearest_serve_zone("P1")
         self._serve_zone_start_side = side
         self._serve_zone_end = None
         self._serve_zone_end_side = None
+        self._serve_start_user_set = False
 
-        self._serve_start_overlay_pos = None
+        serving_court = self.home_court if side == "home" else self.away_court
+        self._serve_start_overlay_pos = self._cell_to_overlay(serving_court, "P1")
         self._serve_receiver = None
         self._show_reception_eval_buttons(False)
 
@@ -4218,10 +5777,14 @@ class ScoutPanel(QWidget):
             "name", "Casa" if side == "home" else "Ospiti"
         )
         self.subtitle.setText(
-            f"Battuta {serving_team}: clicca la zona di partenza sul campo "
-            f"oppure usa i pulsanti (Z1, Z5, Z6)"
+            f"Battuta {serving_team}: tocca il campo avversario per il "
+            "punto d'arrivo"
         )
         self._clear_player_highlight()
+        serving_lineup = self._team_context(side).get("lineup", {})
+        server_number = normalize_lineup_number(serving_lineup.get("P1"))
+        if server_number is not None:
+            self._highlight_player_on_courts(side, str(server_number))
         self._refresh_setter_numbers()
 
         for btn in self._serve_zone_buttons:
@@ -4242,6 +5805,12 @@ class ScoutPanel(QWidget):
             return
         side = self._serve_zone_start_side
         self._serve_zone_start = zone
+        self._serve_start_user_set = True
+        # Keep the trajectory anchor glued to the chosen cell (1->P1, 5->P5,
+        # 6->P6) instead of the BATTUTA badge.
+        anchor = self._zone_to_overlay(side, zone)
+        if anchor is not None:
+            self._serve_start_overlay_pos = anchor
 
         serving_team = self.current_context.get(f"{side}_team", {}).get(
             "name", "Casa" if side == "home" else "Ospiti"
@@ -4278,8 +5847,10 @@ class ScoutPanel(QWidget):
     def _exit_serve_mode(self):
         # Esce dalla modalità battuta
         logger.debug("_exit_serve_mode")
+        self._stop_serve_clock()
         self._reset_serve_hint()
         self._serve_mode_active = False
+        self._serve_flow_engaged = False
         self._reception_active = False
         self._update_reception_formation_display()
         self._serve_zone_start = None
@@ -4287,10 +5858,10 @@ class ScoutPanel(QWidget):
         self._serve_zone_end = None
         self._serve_zone_end_side = None
         self._serve_start_overlay_pos = None
+        self._serve_start_user_set = False
         self._serve_receiver = None
         self._show_reception_eval_buttons(False)
-        self.home_court.setClickable(False)
-        self.away_court.setClickable(False)
+        self._apply_idle_court_clickability()
         self._clear_player_highlight()
         self._clear_trajectory_description()
         self.serve_overlay.clear_trajectory()
@@ -4310,6 +5881,7 @@ class ScoutPanel(QWidget):
             return
         self._attack_mode_active = not self._attack_mode_active
         if self._attack_mode_active:
+            self._reset_click_scout()
             self._attack_side = None
             self._attack_player = None
             self._attack_start_overlay_pos = None
@@ -4373,8 +5945,7 @@ class ScoutPanel(QWidget):
         self._attack_start_zone = None
         self._attack_end_zone = None
         self._attack_end_side = None
-        self.home_court.setClickable(False)
-        self.away_court.setClickable(False)
+        self._apply_idle_court_clickability()
         self.serve_overlay.clear_trajectory()
         self._show_attack_eval_buttons(False)
         self._clear_trajectory_description()
@@ -4503,25 +6074,259 @@ class ScoutPanel(QWidget):
         self.code_input.setText(code)
         self._register_datavolley_code()
 
+    def _start_click_scout(self, side: str, pos_code: str):
+        """Click & Scout: click su un giocatore a riposo -> menu fondamentali."""
+        if not self.current_context:
+            return
+        if self._is_match_readonly():
+            self.subtitle.setText(
+                "Partita terminata: usa il pulsante 'Modifica' per modificare."
+            )
+            return
+        if not self.initial_service_selected:
+            self.subtitle.setText(
+                "In attesa del servizio — seleziona prima la squadra "
+                "al servizio a inizio set."
+            )
+            return
+        lineup = self._team_context(side).get("lineup", {})
+        player = normalize_lineup_number(lineup.get(pos_code))
+        if player is None:
+            QMessageBox.warning(
+                self,
+                "Nessun giocatore",
+                "Nessun giocatore in questa posizione.",
+            )
+            return
+        self._click_scout = {
+            "side": side,
+            "player": str(player),
+            "skill": None,
+            "phase": None,
+            "zone_start": pos_code.replace("P", ""),
+            "zone_end": None,
+            "zone_end_side": None,
+            "trajectory": False,
+        }
+        self._clear_player_highlight()
+        self._highlight_player_on_courts(side, str(player))
+        self._open_skill_menu(str(player))
+
+    def _open_skill_menu(self, player_number: str):
+        """Click & Scout: menu scelta fondamentale al cursore."""
+        menu = QMenu(self)
+        chosen: list[str] = []
+        for label, letter in self.SKILL_CODES.items():
+            action = menu.addAction(f"{label} — #{player_number}")
+            action.triggered.connect(
+                lambda _checked=False, sk=letter: chosen.append(sk)
+            )
+        menu.exec(QCursor.pos())
+        if not chosen:
+            self._reset_click_scout()
+            return
+        self._on_click_scout_skill_selected(chosen[0])
+
+    def _on_click_scout_skill_selected(self, skill_letter: str):
+        """Click & Scout: fondamentale scelto (richiamabile senza menu)."""
+        cs = self._click_scout
+        if cs is None:
+            return
+        side, player = cs["side"], cs["player"]
+        team_name = self.current_context.get(
+            f"{side}_team", {}
+        ).get("name", "Casa" if side == "home" else "Ospiti")
+
+        if skill_letter == "S":
+            if side == self.serving_side:
+                self._reset_click_scout()
+                self._on_battuta_badge_clicked(side)
+            else:
+                QMessageBox.information(
+                    self, "Battuta",
+                    "La battuta spetta all'altra squadra.",
+                )
+                self._reset_click_scout()
+            return
+
+        if skill_letter == "A":
+            # Riusa il flusso attacco esistente (start -> end -> eval): la
+            # partenza e' la cella del giocatore scelto, resta il solo arrivo.
+            self._attack_mode_active = True
+            self._attack_side = side
+            self._attack_player = player
+            attack_start_zone = cs.get("zone_start") or None
+            self._attack_start_zone = attack_start_zone
+            attack_court = self.home_court if side == "home" else self.away_court
+            self._attack_start_overlay_pos = (
+                self._cell_to_overlay(attack_court, f"P{attack_start_zone}")
+                if attack_start_zone
+                else None
+            )
+            self._attack_end_zone = None
+            self._attack_end_side = None
+            self._click_scout = None
+            self._show_click_scout_eval_bar(False)
+            self._highlight_player_on_courts(side, player)
+            self.subtitle.setText(
+                f"Attacco {team_name} #{player}: tocca il campo per il "
+                "punto d'arrivo"
+            )
+            return
+
+        cs["skill"] = skill_letter
+        if skill_letter in ("R", "D"):
+            skill_name = "Ricezione" if skill_letter == "R" else "Difesa"
+            cs["phase"] = "eval"
+            self._click_scout_eval_label.setText(
+                f"{skill_name} #{player} (Z{cs['zone_start']}): scegli la valutazione"
+            )
+            self._show_click_scout_eval_bar(True)
+            self.subtitle.setText(
+                f"{skill_name} {team_name} #{player}: scegli la valutazione"
+            )
+        else:
+            skill_name = "Alzata" if skill_letter == "E" else "Muro"
+            prompt = (
+                "clicca la zona di destinazione"
+                if skill_letter == "E"
+                else "clicca dove va la palla"
+            )
+            cs["phase"] = "zones"
+            self.subtitle.setText(
+                f"{skill_name} {team_name} #{player}: {prompt}"
+            )
+
+    def _on_click_scout_cell(self, side: str, pos_code: str, zone: str):
+        """Click & Scout: fase zone (Alzata/Muro) -> zona di destinazione."""
+        cs = self._click_scout
+        if cs is None or cs.get("phase") != "zones":
+            return
+        cs["zone_end"] = zone
+        cs["zone_end_side"] = side
+        cs["phase"] = "eval"
+        skill_name = "Alzata" if cs["skill"] == "E" else "Muro"
+        start_ov = self._zone_to_overlay(cs["side"], cs["zone_start"])
+        end_ov = self._zone_to_overlay(side, zone)
+        if start_ov is not None and end_ov is not None:
+            self.serve_overlay.set_trajectory(
+                start_ov, end_ov, theme.TRAJECTORY_ACTIVE
+            )
+            cs["trajectory"] = True
+        self._click_scout_eval_label.setText(
+            f"{skill_name} #{cs['player']} "
+            f"(Z{cs['zone_start']}→Z{zone}): scegli la valutazione"
+        )
+        self._show_click_scout_eval_bar(True)
+        self.subtitle.setText(
+            f"{skill_name} #{cs['player']}: scegli la valutazione"
+        )
+
+    def _on_click_scout_eval_selected(self, eval_code: str):
+        """Click & Scout: pulsante valutazione premuto."""
+        self._commit_click_scout(eval_code)
+
+    def _commit_click_scout(self, eval_code: str):
+        """Click & Scout: costruisce il codice DataVolley e lo registra."""
+        cs = self._click_scout
+        if cs is None or cs.get("skill") is None:
+            return
+        player = cs["player"]
+        skill = cs["skill"]
+        zone_start = cs.get("zone_start") or ""
+        zone_end = cs.get("zone_end") or ""
+        if skill in ("E", "B"):
+            code = f"{player}{skill}{eval_code}{zone_start}{zone_end}"
+        else:
+            code = f"{player}{skill}{eval_code}{zone_start}"
+        self._set_code_team_side(cs["side"])
+        self.code_input.setText(code)
+        self._register_datavolley_code()
+        self._reset_click_scout()
+
+    def _show_click_scout_eval_bar(self, visible: bool):
+        """Click & Scout: mostra/nasconde la barra valutazione."""
+        if hasattr(self, "_click_scout_eval_bar"):
+            self._click_scout_eval_bar.setVisible(visible)
+
+    def _reset_click_scout(self):
+        """Click & Scout: azzera lo stato del flusso guidato."""
+        had_trajectory = bool(
+            self._click_scout and self._click_scout.get("trajectory")
+        )
+        self._click_scout = None
+        self._show_click_scout_eval_bar(False)
+        if had_trajectory and hasattr(self, "serve_overlay"):
+            self.serve_overlay.clear_trajectory()
+        self._clear_player_highlight()
+
+    def _apply_idle_court_clickability(self):
+        """Click & Scout: campi cliccabili a riposo (contesto attivo, no readonly)."""
+        if not hasattr(self, "home_court") or not hasattr(self, "away_court"):
+            return
+        active = bool(self.current_context) and not self._is_match_readonly()
+        self.home_court.setClickable(active)
+        self.away_court.setClickable(active)
+
     def _on_court_cell_clicked(self, side: str, pos_code: str, zone: str, click_x: float = 0, click_y: float = 0):
         # Gestisce il click su una cella del campo
         if self._attack_mode_active:
             self._on_attack_cell_clicked(side, pos_code, zone, click_x, click_y)
             return
+        # Click & Scout: flusso guidato attivo (fase zone Alzata/Muro)
+        if self._click_scout is not None:
+            if self._click_scout.get("phase") == "zones":
+                self._on_click_scout_cell(side, pos_code, zone)
+            else:
+                self.subtitle.setText("Seleziona l'esito dalla barra di valutazione")
+            return
         """Fase 1: zona d'arrivo. Fase 2: selezione ricevitore."""
-        if not self._serve_mode_active:
+        if not self._serve_flow_engaged:
+            # Idle: Click & Scout — menu fondamentali sul giocatore cliccato
+            self._start_click_scout(side, pos_code)
             return
 
         # Zona di partenza non ancora scelta: accetta anche il click sul campo
-        # invece di obbligare i pulsanti Z1/Z5/Z6.
+        # invece di obbligare i pulsanti Z1/Z5/Z6. Il click deve pero' cadere
+        # dentro una zona: niente snap alla cella piu' vicina.
         if self._serve_zone_start is None:
+            if not self._click_in_cell(side, pos_code, click_x, click_y):
+                self.subtitle.setText("Clicca all'interno di una zona")
+                return
             if side == self._serve_zone_start_side:
-                # Click sul proprio campo: usa la zona battuta più vicina
-                self._on_serve_zone_selected(self._nearest_serve_zone(pos_code))
+                # Click sul proprio campo: usa la zona battuta della cella
+                zone_start = self._nearest_serve_zone(pos_code)
+                self._on_serve_zone_selected(zone_start)
+                self.subtitle.setText(
+                    f"Zona {zone_start} registrata — clicca sul campo "
+                    "per il punto di arrivo"
+                )
                 return
             # Click diretto sul campo avversario: zona di partenza default (1)
             self._on_serve_zone_selected("1")
+            self.subtitle.setText(
+                "Zona 1 registrata — clicca sul campo per il punto di arrivo"
+            )
             # e prosegui subito con il punto d'arrivo di questo click
+
+        # BATTUTA single tap pre-set: finche' il giocatore non ha scelto una
+        # partenza esplicita, un click sul campo di chi batte reimposta la
+        # zona (non conta MAI come punto d'arrivo).
+        if (
+            self._serve_zone_end is None
+            and side == self._serve_zone_start_side
+            and not self._serve_start_user_set
+        ):
+            if not self._click_in_cell(side, pos_code, click_x, click_y):
+                self.subtitle.setText("Clicca all'interno di una zona")
+                return
+            zone_start = self._nearest_serve_zone(pos_code)
+            self._on_serve_zone_selected(zone_start)
+            self.subtitle.setText(
+                f"Zona {zone_start} registrata — clicca sul campo "
+                "per il punto di arrivo"
+            )
+            return
 
         if self._serve_zone_end is None:
             logger.debug("Phase 1: serve arrival zone pos_code=%s zone=%s side=%s", pos_code, zone, side)
@@ -4530,7 +6335,12 @@ class ScoutPanel(QWidget):
 
             self._reset_serve_hint()
 
-            start_ov = self._zone_to_overlay(self._serve_zone_start_side, self._serve_zone_start)
+            # Recompute start fresh: stored overlay pos can go stale after relayout.
+            start_ov = self._zone_to_overlay(
+                self._serve_zone_start_side, self._serve_zone_start
+            )
+            if start_ov is None and self._serve_start_overlay_pos is not None:
+                start_ov = QPointF(self._serve_start_overlay_pos)
             end_ov = self._zone_to_overlay(side, zone)
             if start_ov is not None and end_ov is not None:
                 self.serve_overlay.set_trajectory(start_ov, end_ov, theme.TRAJECTORY_ACTIVE)
@@ -4559,6 +6369,13 @@ class ScoutPanel(QWidget):
         # --- Fase 2: selezione ricevitore (solo sul campo della squadra in ricezione) ---
         receiving_side = "away" if self.serving_side == "home" else "home"
         if side != receiving_side:
+            receiving_name = self.current_context.get(
+                f"{receiving_side}_team", {}
+            ).get("name", "Ospiti" if receiving_side == "away" else "Casa")
+            self.subtitle.setText(
+                f"In attesa del servizio — seleziona il ricevitore "
+                f"cliccando sul campo di {receiving_name}"
+            )
             return
 
         lineup = self._team_context(side).get("lineup", {})
@@ -4719,6 +6536,9 @@ class ScoutPanel(QWidget):
             f"Battuta {serve_code} | Ricezione {reception_code}"
             + (f" | Punto {point_result['team_name']}" if point_result else "")
         )
+        if point_result is None and serve_event_id is not None:
+            # Click&Scout serve flow: rally live, show tactical positions
+            self._tactical_view_active = True
         self._refresh_view()
         self.code_input.clear()
         self.code_input.setFocus()
@@ -4881,6 +6701,9 @@ class ScoutPanel(QWidget):
 
         # In modalità attacco la formazione d'attacco ha la precedenza
         if self._attack_mode_active:
+            # update_lineup() clears cached reception positions: re-apply the
+            # attack scheme formation so it survives a court refresh.
+            self._show_attack_formation()
             return
 
         self._clear_attack_formation()
@@ -5147,11 +6970,19 @@ class ScoutPanel(QWidget):
 
         rotated = rotate_lineup_clockwise(lineup)
         team_data["lineup"] = rotated
+
+        # The replaced player's original slot moves with the rotation
+        record = self._libero_active_player.get(side)
+        if record:
+            new_pos = ROTATION_POSITION_MAP.get(record.get("pos"))
+            if new_pos:
+                record["pos"] = new_pos
         self._save_lineups_to_db()
 
     def _auto_revert_libero_if_needed(self, side: str, lineup: dict) -> bool:
         """Reverta il libero se dopo la rotazione finirebbe in prima linea. Restituisce True se ha revertato."""
-        if self._libero_active_player.get(side) is None:
+        record = self._libero_active_player.get(side)
+        if record is None:
             return False
 
         libero_num = normalize_lineup_number(
@@ -5168,10 +6999,7 @@ class ScoutPanel(QWidget):
         if current_pos is None:
             return False
 
-        rotation_map = {
-            "P1": "P6", "P2": "P1", "P3": "P2",
-            "P4": "P3", "P5": "P4", "P6": "P5",
-        }
+        rotation_map = ROTATION_POSITION_MAP
         new_pos = rotation_map.get(current_pos)
         if new_pos is None:
             return False
@@ -5180,8 +7008,14 @@ class ScoutPanel(QWidget):
         if new_pos not in front_row:
             return False
 
-        replaced_player = self._libero_active_player.get(side)
-        lineup[current_pos] = replaced_player
+        replaced_player = record.get("player")
+        if not replaced_player:
+            self._libero_active_player[side] = None
+            return False
+
+        # The replaced player returns to his original (memorized) slot
+        slot = self._libero_revert_slot(side, lineup, record) or current_pos
+        lineup[slot] = replaced_player
         self._libero_active_player[side] = None
 
         team_name = self.current_context.get(f"{side}_team", {}).get("name", "")
@@ -5197,7 +7031,7 @@ class ScoutPanel(QWidget):
             event_id=event_id,
             kind=self.HISTORY_KIND_SYSTEM,
         )
-        self._flash_cell(side, current_pos)
+        self._flash_cell(side, slot)
         return True
 
     def _flash_cell(self, side: str, pos_code: str):
@@ -5290,6 +7124,7 @@ class ScoutPanel(QWidget):
             "score_home": self.current_context.get("score_home", 0),
             "score_away": self.current_context.get("score_away", 0),
             "serving_side": self.serving_side,
+            "tactical_view": bool(getattr(self, "_tactical_view_active", False)),
             "home_lineup": deepcopy(
                 self.current_context.get("home_team", {}).get("lineup", {})
             ),
@@ -5299,6 +7134,10 @@ class ScoutPanel(QWidget):
             "subtitle": self.subtitle.text(),
             "timeout_home": self.timeouts_used.get("home", 0),
             "timeout_away": self.timeouts_used.get("away", 0),
+            "subs_home": self.subs_used.get("home", 0),
+            "subs_away": self.subs_used.get("away", 0),
+            "challenges_home": self.challenges_used.get("home", 0),
+            "challenges_away": self.challenges_used.get("away", 0),
         }
 
     def _restore_state(self, snapshot: dict):
@@ -5315,11 +7154,18 @@ class ScoutPanel(QWidget):
 
         self.timeouts_used["home"] = int(snapshot.get("timeout_home", 0))
         self.timeouts_used["away"] = int(snapshot.get("timeout_away", 0))
+        self.subs_used["home"] = int(snapshot.get("subs_home", 0))
+        self.subs_used["away"] = int(snapshot.get("subs_away", 0))
+        self.challenges_used["home"] = int(snapshot.get("challenges_home", 0))
+        self.challenges_used["away"] = int(snapshot.get("challenges_away", 0))
 
+        self._tactical_view_active = bool(snapshot.get("tactical_view", False))
         self._apply_serving_side(snapshot.get("serving_side", "home"))
         self.subtitle.setText(snapshot.get("subtitle", self.subtitle.text()))
         self._persist_timeout_counts()
         self._save_lineups_to_db()
+        self._update_subs_labels()
+        self._update_challenges_labels()
         self._refresh_view()
 
     def _save_lineups_to_db(self):
@@ -5364,6 +7210,141 @@ class ScoutPanel(QWidget):
                     set_record.timeout_away = int(self.timeouts_used.get("away", 0))
         except Exception as e:
             print(f"⚠️ Errore salvataggio punteggio set: {e}")
+
+    def _current_video_position_seconds(self) -> float | None:
+        """Posizione video corrente in secondi (None se video assente/ignota)."""
+        if not self.video_source_info:
+            return None
+        for value in (self.video_timestamp_seconds, self._resume_video_seconds):
+            try:
+                if value is not None:
+                    return max(0.0, float(value))
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def _autosave_live_state(self):
+        """Scrive un'istantanea dello stato live sul MatchSet corrente.
+
+        L'autosave non deve mai poter interrompere lo scouting: errori
+        silenziosi con un solo logger.warning."""
+        if self.db is None or not self.current_context:
+            return
+        if self._is_match_readonly():
+            return
+        try:
+            snapshot = {
+                "elapsed_seconds_exact": float(self.elapsed_seconds_exact),
+                "elapsed_seconds": int(self.elapsed_seconds),
+                "score_home": int(self.current_context.get("score_home", 0) or 0),
+                "score_away": int(self.current_context.get("score_away", 0) or 0),
+                "set_number": int(self.current_context.get("set_number", 1) or 1),
+                "serving_side": self.serving_side,
+                "timeouts": {
+                    "home": int(self.timeouts_used.get("home", 0) or 0),
+                    "away": int(self.timeouts_used.get("away", 0) or 0),
+                },
+                "libero_active": {
+                    side: (
+                        dict(self._libero_active_player[side])
+                        if self._libero_active_player.get(side)
+                        else None
+                    )
+                    for side in ("home", "away")
+                },
+                "video_position": self._current_video_position_seconds(),
+            }
+            match_id = self.current_context.get("match_id")
+            set_number = int(self.current_context.get("set_number", 1) or 1)
+            if match_id is None:
+                return
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import MatchSet
+
+                set_record = (
+                    session.query(MatchSet)
+                    .filter_by(match_id=match_id, set_number=set_number)
+                    .first()
+                )
+                if set_record is None:
+                    return
+                set_record.live_state = json.dumps(snapshot)
+        except Exception as e:
+            logger.warning("Autosave stato live non riuscito: %s", e)
+
+    def _apply_live_state_resume(self, state: dict) -> None:
+        """Ripristina l'istantanea live salvata dall'autosave.
+
+        Chiamato da load_match_context solo quando il payload trasporta un
+        live_state valido, prima del _refresh_view finale: i campi devono
+        già vedere il libero dentro quando vengono ridipinti."""
+        if not self.current_context or not isinstance(state, dict):
+            return
+
+        libero = state.get("libero_active")
+        if isinstance(libero, dict):
+            for side in ("home", "away"):
+                record = libero.get(side)
+                if isinstance(record, dict) and record.get("player"):
+                    self._libero_active_player[side] = {
+                        "player": str(record.get("player")),
+                        "pos": str(record.get("pos")),
+                    }
+                else:
+                    self._libero_active_player[side] = None
+
+        try:
+            self.current_context["score_home"] = int(state.get("score_home", 0) or 0)
+            self.current_context["score_away"] = int(state.get("score_away", 0) or 0)
+        except (TypeError, ValueError):
+            pass
+        self.home_score.setText(str(self.current_context.get("score_home", 0)))
+        self.away_score.setText(str(self.current_context.get("score_away", 0)))
+
+        try:
+            set_number = int(state.get("set_number", 0) or 0)
+            if 1 <= set_number <= 5:
+                self.current_context["set_number"] = set_number
+                self.set_info.setText(f"Set {set_number}")
+        except (TypeError, ValueError):
+            pass
+
+        timeouts = state.get("timeouts")
+        if isinstance(timeouts, dict):
+            try:
+                self.timeouts_used = {
+                    "home": max(0, int(timeouts.get("home", 0) or 0)),
+                    "away": max(0, int(timeouts.get("away", 0) or 0)),
+                }
+            except (TypeError, ValueError):
+                pass
+        self._update_timeout_labels()
+
+        try:
+            elapsed = float(state.get("elapsed_seconds_exact", 0.0) or 0.0)
+            self.elapsed_seconds_exact = max(0.0, elapsed)
+            self.elapsed_seconds = int(self.elapsed_seconds_exact)
+        except (TypeError, ValueError):
+            pass
+        self._reset_timer_ui()
+
+        side = state.get("serving_side")
+        if side in ("home", "away"):
+            self._apply_serving_side(side)
+            self.initial_service_selected = True
+            self._update_initial_service_controls()
+
+        video_position = state.get("video_position")
+        if video_position is not None:
+            try:
+                self._resume_video_seconds = max(0.0, float(video_position))
+                self._last_saved_video_second = int(self._resume_video_seconds)
+            except (TypeError, ValueError):
+                pass
+        self.set_video_resume_badge(self._resume_video_seconds)
+
+        if not self.timer_running and not self._is_match_readonly():
+            self._toggle_timer()
 
     def _ensure_set_record(self, session):
         """Garantisce l'esistenza del set corrente nel DB e ritorna il record."""
@@ -5456,7 +7437,11 @@ class ScoutPanel(QWidget):
                 session.flush()
 
                 self.event_counter = next_counter
-                return int(event.id)
+                event_id = int(event.id)
+
+            # Autosave dello stato live dopo l'inserimento riuscito
+            self._autosave_live_state()
+            return event_id
 
         except Exception as e:
             print(f"⚠️ Errore salvataggio evento scouting: {e}")
@@ -5707,6 +7692,24 @@ class ScoutPanel(QWidget):
                     self.subtitle.setText(record.get("text", ""))
                     break
 
+    def _on_event_selection_changed(self):
+        """Mostra la traiettoria dell'evento selezionato sui campi."""
+        item = None
+        if self.events_list.selectedItems():
+            row = self.events_list.currentRow()
+            item = self.events_list.item(row, 0) if row >= 0 else None
+        event_id = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if event_id is None:
+            self.serve_overlay.clear_trajectory()
+            self._clear_player_highlight()
+            self.home_court.clear_movement()
+            self.away_court.clear_movement()
+            return
+        try:
+            self._render_event_on_courts(int(event_id))
+        except Exception:
+            logger.exception("Errore rendering evento selezionato")
+
     def _restore_event_state(self, event_id: int):
         try:
             with self.db.session_scope() as session:
@@ -5725,7 +7728,7 @@ class ScoutPanel(QWidget):
                 self.home_score.setText(str(sh))
                 self.away_score.setText(str(sa))
 
-                if event.kind != self.HISTORY_KIND_SYSTEM or not event.notes:
+                if str(getattr(event, "special_code", "") or "").upper() != self.HISTORY_KIND_SYSTEM or not event.notes:
                     return
 
                 notes = event.notes
@@ -5744,7 +7747,7 @@ class ScoutPanel(QWidget):
                             .filter(
                                 ScoutEvent.match_id == event.match_id,
                                 ScoutEvent.id <= event.id,
-                                ScoutEvent.kind == self.HISTORY_KIND_SYSTEM,
+                                ScoutEvent.special_code == self.HISTORY_KIND_SYSTEM,
                             )
                             .order_by(ScoutEvent.id.asc())
                             .all()
@@ -5770,6 +7773,19 @@ class ScoutPanel(QWidget):
                                 if normalize_lineup_number(pn) == out_num:
                                     lineup[pc] = inn_num
                                     break
+
+                # ---- New SUB format: "SUB: {out} -> {in} ({team_name})" ----
+                sub_match = re.match(r"^SUB:\s*(\S+)\s*->\s*(\S+)", notes)
+                if sub_match:
+                    out_num = normalize_lineup_number(sub_match.group(1))
+                    inn_num = normalize_lineup_number(sub_match.group(2))
+                    if out_num and inn_num:
+                        team_key = "home_team" if ev_side == "home" else "away_team"
+                        lineup = self.current_context.get(team_key, {}).get("lineup", {})
+                        for pc, pn in list(lineup.items()):
+                            if normalize_lineup_number(pn) == out_num:
+                                lineup[pc] = inn_num
+                                break
         except Exception as e:
             logger.exception("Errore restore evento")
 
@@ -5822,9 +7838,8 @@ class ScoutPanel(QWidget):
                         traj_text = f"{skill_label}: {traj_text}"
                 self._show_trajectory_description(traj_text)
 
-                if skill_letter == "R":
-                    pass
-                elif start_zone and start_zone.isdigit() and end_zone and end_zone.isdigit():
+                # Receptions render as a point marker at the ball zone (no cross-net trajectory)
+                if start_zone and start_zone.isdigit() and end_zone and end_zone.isdigit():
                     self.serve_overlay.setGeometry(self.courts_container.rect())
                     start_pos = self._zone_to_overlay(side, start_zone)
                     end_pos = self._zone_to_overlay(end_side, end_zone)
@@ -6031,6 +8046,8 @@ class ScoutPanel(QWidget):
 
     def _apply_history_filter(self, _value=None, no_scroll=False):
         self.events_list.setRowCount(0)
+        self.home_court.clear_movement()
+        self.away_court.clear_movement()
         target_row = -1
         visible_rows = []
         for i, record in enumerate(self.history_records):
@@ -6134,6 +8151,7 @@ class ScoutPanel(QWidget):
             else:
                 self.events_list.scrollToBottom()
         self._highlight_history_by_current_time(scroll_to_active=False)
+        self._on_event_selection_changed()
 
     def _parse_history_text(self, text: str) -> dict:
         result = {
@@ -6284,6 +8302,23 @@ class ScoutPanel(QWidget):
         ]
         self._apply_history_filter()
 
+    def _display_lineup(self, side: str, team_data: dict) -> dict:
+        """Lineup shown on court: tactical zones while a rally is live."""
+        lineup = (team_data or {}).get("lineup", {}) or {}
+        if not getattr(self, "_tactical_view_active", False) or not lineup:
+            return lineup
+        try:
+            match_id = (self.current_context or {}).get("match_id")
+            team_id = (team_data or {}).get("id")
+            fm = getattr(self, "formation_manager", None)
+            if fm is None:
+                return lineup
+            roles = fm.get_player_roles(match_id, team_id)
+            return _build_tactical_lineup(lineup, roles)
+        except Exception:
+            logger.exception("Errore posizionamento tattico")
+            return lineup
+
     def _refresh_view(self):
         # Aggiorna tutta la vista dello scouting
         logger.debug("_refresh_view serving_side=%s serve_mode=%s reception_active=%s",
@@ -6301,9 +8336,9 @@ class ScoutPanel(QWidget):
 
         self.home_court.update_lineup(
             home.get("name", "Casa"),
-            home.get("lineup", {}),
+            self._display_lineup("home", home),
             libero=home.get("libero"),
-            replaced_player=self._libero_active_player.get("home"),
+            replaced_player=(self._libero_active_player.get("home") or {}).get("player"),
             serving=self.serving_side == "home",
             setter_number=self.setter_number_by_side.get("home"),
             timeout_used=self.timeouts_used.get("home", 0),
@@ -6311,9 +8346,9 @@ class ScoutPanel(QWidget):
         )
         self.away_court.update_lineup(
             away.get("name", "Trasferta"),
-            away.get("lineup", {}),
+            self._display_lineup("away", away),
             libero=away.get("libero"),
-            replaced_player=self._libero_active_player.get("away"),
+            replaced_player=(self._libero_active_player.get("away") or {}).get("player"),
             serving=self.serving_side == "away",
             setter_number=self.setter_number_by_side.get("away"),
             timeout_used=self.timeouts_used.get("away", 0),
@@ -6415,10 +8450,13 @@ class ScoutPanel(QWidget):
         self.current_context["set_number"] = set_number
         self.current_set_id = None
         self._load_set_state_from_db(allow_redirect=False, skip_scroll=True)
+        self._recount_subs_from_db()
+        self._recount_challenges_from_db()
         print(f"[DEBUG] _switch_to_set: dopo load, set_number={self.current_context.get('set_number')}")
         self._populate_set_selector()
         self._populate_court_from_lineup()
         self._refresh_view()
+        self._autosave_live_state()
         self._clear_player_highlight()
         self.serve_overlay.clear_trajectory()
         self.subtitle.setText(f"Set {set_number} caricato")
@@ -6547,14 +8585,91 @@ class ScoutPanel(QWidget):
         except Exception as e:
             logger.exception("Errore salvataggio timeout")
 
+    def _recount_subs_from_db(self):
+        """Ricalcola le sostituzioni del set corrente dagli eventi persistenti."""
+        self.subs_used = {"home": 0, "away": 0}
+        if self.db is None or not self.current_context:
+            return
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import ScoutEvent, MatchSet
+
+                match_id = self.current_context.get("match_id")
+                set_number = int(self.current_context.get("set_number", 1) or 1)
+                rows = (
+                    session.query(ScoutEvent)
+                    .join(MatchSet, ScoutEvent.set_id == MatchSet.id)
+                    .filter(
+                        ScoutEvent.match_id == match_id,
+                        MatchSet.set_number == set_number,
+                        ScoutEvent.special_code == self.HISTORY_KIND_SYSTEM,
+                    )
+                    .all()
+                )
+                for ev in rows:
+                    notes = str(getattr(ev, "notes", "") or "")
+                    if not notes.startswith("SUB:"):
+                        continue
+                    side = "home" if ev.team_side == "a" else "away"
+                    self.subs_used[side] += 1
+        except Exception:
+            logger.exception("Errore ricalcolo sostituzioni")
+        self._update_subs_labels()
+
+    def _recount_challenges_from_db(self):
+        """Ricalcola le challenge del set corrente dagli eventi persistenti."""
+        self.challenges_used = {"home": 0, "away": 0}
+        if self.db is None or not self.current_context:
+            return
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import ScoutEvent, MatchSet
+
+                match_id = self.current_context.get("match_id")
+                set_number = int(self.current_context.get("set_number", 1) or 1)
+                rows = (
+                    session.query(ScoutEvent)
+                    .join(MatchSet, ScoutEvent.set_id == MatchSet.id)
+                    .filter(
+                        ScoutEvent.match_id == match_id,
+                        MatchSet.set_number == set_number,
+                        ScoutEvent.special_code == self.HISTORY_KIND_SYSTEM,
+                    )
+                    .all()
+                )
+                for ev in rows:
+                    notes = str(getattr(ev, "notes", "") or "")
+                    if not notes.startswith("CHALLENGE:"):
+                        continue
+                    side = "home" if ev.team_side == "a" else "away"
+                    self.challenges_used[side] += 1
+        except Exception:
+            logger.exception("Errore ricalcolo challenge")
+        self._update_challenges_labels()
+
     def _on_libero_dropped(self, side: str, pos_code: str, player_number: str, libero_number: str):
         """Swap a player with the libero via drag-and-drop."""
         if not self.current_context:
+            return
+        if self._is_match_readonly():
+            self.subtitle.setText(
+                "Partita terminata: usa il pulsante 'Modifica' per le formazioni."
+            )
             return
         team_key = "home_team" if side == "home" else "away_team"
         team_data = self.current_context.get(team_key, {})
         lineup = team_data.get("lineup", {})
         pos_code = str(pos_code)
+        # Tactical view: the dropped cell is a tactical zone; translate it
+        # back to the displayed player's canonical rotation slot before
+        # mutating the lineup.
+        if getattr(self, "_tactical_view_active", False):
+            dropped_num = normalize_lineup_number(player_number)
+            if dropped_num is not None:
+                for canon_pos, num in lineup.items():
+                    if normalize_lineup_number(num) == dropped_num:
+                        pos_code = str(canon_pos)
+                        break
         if pos_code not in lineup:
             return
         old_player = normalize_lineup_number(lineup.get(pos_code))
@@ -6566,10 +8681,28 @@ class ScoutPanel(QWidget):
 
         team_name = team_data.get("name", "Casa" if side == "home" else "Ospiti")
 
-        lineup[pos_code] = libero_number
-        self._libero_active_player[side] = old_player_str
+        # Drop while the libero is already on court: auto-revert the previous
+        # pairing first so the replaced player returns to his ORIGINAL slot
+        # and the libero never occupies two positions at once. Libero in/out
+        # is not a counted substitution: subs counter untouched.
+        previous = self._libero_active_player.get(side)
+        returned_player = None
+        if previous:
+            returned_player = previous.get("player")
+            prev_slot = self._libero_revert_slot(side, lineup, previous)
+            if prev_slot:
+                lineup[prev_slot] = returned_player
 
-        note = f"Libero {team_name}: #{old_player_str} ↔ #{libero_number}"
+        lineup[pos_code] = libero_number
+        self._libero_active_player[side] = {"player": old_player_str, "pos": pos_code}
+
+        if returned_player is not None:
+            note = (
+                f"Libero {team_name} #{libero_number} spostato: "
+                f"#{returned_player} rientra, #{old_player_str} esce"
+            )
+        else:
+            note = f"Libero {team_name}: #{old_player_str} ↔ #{libero_number}"
         event_id = self._persist_event(
             team_side=side,
             notes=note,
@@ -6584,9 +8717,34 @@ class ScoutPanel(QWidget):
         self._save_lineups_to_db()
         self._refresh_view()
 
+    def _libero_revert_slot(self, side: str, lineup: dict, record: dict) -> str | None:
+        """Original slot where the replaced player has to return.
+
+        Falls back to the cell the libero actually occupies only if the
+        memorized slot is stale (e.g. lineup realigned elsewhere), so the
+        libero always leaves the court and no third player is evicted.
+        """
+        libero_num = normalize_lineup_number(self._team_context(side).get("libero"))
+        slot = record.get("pos")
+        if slot in lineup and (
+            libero_num is None
+            or normalize_lineup_number(lineup.get(slot)) == libero_num
+        ):
+            return slot
+        if libero_num is not None:
+            for pos_code, num in lineup.items():
+                if normalize_lineup_number(num) == libero_num:
+                    return pos_code
+        return slot if slot in lineup else None
+
     def _on_libero_revert_requested(self, replaced_player: str):
         """Revert libero substitution: put the replaced player back in."""
         if not self.current_context:
+            return
+        if self._is_match_readonly():
+            self.subtitle.setText(
+                "Partita terminata: usa il pulsante 'Modifica' per le formazioni."
+            )
             return
         side = self._find_side_for_replaced_player(replaced_player)
         if side is None:
@@ -6595,24 +8753,27 @@ class ScoutPanel(QWidget):
         team_data = self.current_context.get(team_key, {})
         lineup = team_data.get("lineup", {})
 
-        # Find the position currently occupied by the libero
         libero_num = normalize_lineup_number(team_data.get("libero"))
         if libero_num is None:
             return
-        libero_pos = None
-        for pos_code, num in lineup.items():
-            if normalize_lineup_number(num) == libero_num:
-                libero_pos = pos_code
-                break
-        if libero_pos is None:
+        record = self._libero_active_player.get(side)
+        if not record:
             return
 
-        # Put the replaced player back in that position
-        lineup[libero_pos] = replaced_player
+        # The libero leaves wherever he is; the memorized original player
+        # returns to the memorized original position (no "first occupied
+        # cell" search).
+        original_player = str(record.get("player") or replaced_player)
+        slot = self._libero_revert_slot(side, lineup, record)
+        if slot is None or slot not in lineup:
+            self._libero_active_player[side] = None
+            return
+
+        lineup[slot] = original_player
         self._libero_active_player[side] = None
 
         team_name = team_data.get("name", "Casa" if side == "home" else "Ospiti")
-        note = f"Libero {team_name}: rientro #{replaced_player}"
+        note = f"Libero {team_name}: rientro #{original_player} in {slot}"
         event_id = self._persist_event(
             team_side=side,
             notes=note,
@@ -6630,9 +8791,45 @@ class ScoutPanel(QWidget):
     def _find_side_for_replaced_player(self, replaced_player: str) -> str | None:
         # Trova il lato per un giocatore sostituito dal libero
         for side in ("home", "away"):
-            if self._libero_active_player.get(side) == replaced_player:
+            record = self._libero_active_player.get(side)
+            if record and record.get("player") == replaced_player:
                 return side
         return None
+
+    def _load_bench_players(self, side: str, on_court_numbers: set[str]) -> list[tuple[str, str]]:
+        """Carica i giocatori in panchina (roster fuori dal lineup, libero escluso)."""
+        team_data = self._team_context(side)
+        libero_num = normalize_lineup_number(team_data.get("libero"))
+        bench: list[tuple[str, str]] = []
+        if self.db is None:
+            return bench
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import MatchPlayer, Player
+
+                match_id = self.current_context.get("match_id")
+                team_id = team_data.get("id")
+                if match_id is None or team_id is None:
+                    return bench
+                rows = (
+                    session.query(MatchPlayer, Player.first_name, Player.last_name)
+                    .join(Player, MatchPlayer.player_id == Player.id)
+                    .filter(
+                        MatchPlayer.match_id == match_id,
+                        MatchPlayer.team_id == team_id,
+                    )
+                    .all()
+                )
+                for mp, first_name, last_name in rows:
+                    num = normalize_lineup_number(mp.number)
+                    if num is None or num in on_court_numbers or num == libero_num:
+                        continue
+                    label = f"{last_name or ''} {first_name or ''}".strip()
+                    bench.append((num, label))
+        except Exception:
+            logger.exception("Errore caricamento panchina")
+        bench.sort(key=lambda item: int(item[0]) if item[0].isdigit() else 999)
+        return bench
 
     def _register_substitution(self, side: str):
         # Registra una sostituzione
@@ -6647,24 +8844,72 @@ class ScoutPanel(QWidget):
             )
             return
 
+        limit = self._subs_limit_per_set()
+        used = int(self.subs_used.get(side, 0) or 0)
+        if used >= limit:
+            QMessageBox.warning(
+                self,
+                "Sostituzione non disponibile",
+                f"La squadra ha già usato tutte le sostituzioni disponibili ({limit}).",
+            )
+            return
+
         team_key = "home_team" if side == "home" else "away_team"
         team_data = self.current_context.get(team_key, {})
         team_name = team_data.get("name", "Casa" if side == "home" else "Ospiti")
         lineup = team_data.get("lineup", {})
-        print(f"[SUB] side={side} team_key={team_key} lineup={lineup}")
 
-        num_out, ok_out = QInputDialog.getText(
-            self,
-            "Sostituzione",
-            f"{team_name}: numero giocatore USCENTE",
-        )
-        if not ok_out:
+        # Giocatori in campo (libero escluso dalla scelta uscente)
+        libero_num = normalize_lineup_number(team_data.get("libero"))
+        on_court: list[tuple[str, str]] = []
+        for pos_code in ("P1", "P2", "P3", "P4", "P5", "P6"):
+            num = normalize_lineup_number(lineup.get(pos_code))
+            if num is None or num == libero_num:
+                continue
+            on_court.append((num, f"{pos_code}"))
+        if not on_court:
+            QMessageBox.warning(
+                self,
+                "Sostituzione",
+                "Nessun giocatore selezionabile in campo per la sostituzione.",
+            )
             return
 
-        num_out = normalize_lineup_number(num_out.strip())
-        if num_out is None:
-            QMessageBox.warning(self, "Sostituzione", "Numero giocatore uscente non valido.")
-            return
+        on_court_numbers = {num for num, _ in on_court}
+        bench = self._load_bench_players(side, on_court_numbers)
+
+        if not bench:
+            # Fallback: niente roster/panchina disponibile, input manuale numeri
+            num_out, ok_out = QInputDialog.getText(
+                self,
+                "Sostituzione",
+                f"{team_name}: numero giocatore USCENTE",
+            )
+            if not ok_out:
+                return
+            num_out = normalize_lineup_number(num_out.strip())
+            num_in, ok_in = QInputDialog.getText(
+                self,
+                "Sostituzione",
+                f"{team_name}: numero giocatore ENTRANTE",
+            )
+            if not ok_in:
+                return
+            num_in = normalize_lineup_number(num_in.strip())
+        else:
+            dialog = SubstitutionDialog(
+                team_name=team_name,
+                remaining_subs=limit - used,
+                on_court=on_court,
+                bench=bench,
+                parent=self,
+            )
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            pair = dialog.result_pair()
+            if pair is None:
+                return
+            num_out, num_in = pair
 
         pos_code = None
         for pc, pn in lineup.items():
@@ -6680,27 +8925,14 @@ class ScoutPanel(QWidget):
             )
             return
 
-        num_in, ok_in = QInputDialog.getText(
-            self,
-            "Sostituzione",
-            f"{team_name}: numero giocatore ENTRANTE",
-        )
-        if not ok_in:
-            return
-
-        num_in = normalize_lineup_number(num_in.strip())
-        if num_in is None:
-            QMessageBox.warning(self, "Sostituzione", "Numero giocatore entrante non valido.")
-            return
-
-        print(f"[SUB] pos_code={pos_code} num_out={num_out} num_in={num_in}")
-        print(f"[SUB] lineup id={id(lineup)} context lineup id={id(self.current_context.get(team_key, {}).get('lineup', {}))}")
         snapshot = self._snapshot_state()
         lineup[pos_code] = num_in
-        print(f"[SUB] lineup after: {lineup}")
         self._save_lineups_to_db()
 
-        note = f"Sostituzione {team_name}: {num_out} → {num_in}"
+        self.subs_used[side] = used + 1
+        self._update_subs_labels()
+
+        note = f"SUB: {num_out} -> {num_in} ({team_name})"
         event_id = self._persist_event(
             team_side=side,
             notes=note,
@@ -6719,6 +8951,94 @@ class ScoutPanel(QWidget):
         court = self.home_court if side == "home" else self.away_court
         if pos_code:
             court.flash_position(pos_code)
+        self._autosave_live_state()
+
+    def _register_challenge(self, side: str):
+        # Registra un marker di challenge per la squadra (FIVB Rule Tests 2026)
+        if not self.current_context:
+            return
+
+        if self._is_match_readonly():
+            QMessageBox.information(
+                self, "Match terminato",
+                "Impossibile registrare una challenge: la partita è terminata.\n"
+                "Usa il pulsante 'Modifica' per renderla modificabile."
+            )
+            return
+
+        limit = self._challenges_limit_per_set()
+        used = int(self.challenges_used.get(side, 0) or 0)
+        if used >= limit:
+            team_name = (
+                self.current_context.get("home_team", {}).get("name", "Casa")
+                if side == "home"
+                else self.current_context.get("away_team", {}).get("name", "Ospiti")
+            )
+            QMessageBox.warning(
+                self,
+                "Challenge non disponibile",
+                f"{team_name} ha già usato tutte le challenge disponibili ({limit}).",
+            )
+            return
+
+        snapshot = self._snapshot_state()
+        self.challenges_used[side] = used + 1
+        self._update_challenges_labels()
+
+        team_name = (
+            self.current_context.get("home_team", {}).get("name", "Casa")
+            if side == "home"
+            else self.current_context.get("away_team", {}).get("name", "Ospiti")
+        )
+        note = f"CHALLENGE: {side} ({team_name})"
+        event_id = self._persist_event(
+            team_side=side,
+            notes=note,
+            kind=self.HISTORY_KIND_SYSTEM,
+        )
+
+        self.rally_history.append({"snapshot": snapshot, "event_id": event_id})
+        self.subtitle.setText(note)
+        self._append_history(
+            f"{self._format_elapsed()} | {note}",
+            event_id=event_id,
+            kind=self.HISTORY_KIND_SYSTEM,
+        )
+
+    def _register_court_change(self):
+        # Registra manualmente il cambio campo nello storico
+        if not self.current_context:
+            return
+
+        if self._is_match_readonly():
+            QMessageBox.information(
+                self, "Match terminato",
+                "Impossibile registrare il cambio campo: la partita è terminata.\n"
+                "Usa il pulsante 'Modifica' per renderla modificabile."
+            )
+            return
+
+        if not self._require_initial_service_selected():
+            return
+
+        snapshot = self._snapshot_state()
+
+        score_h = int(self.current_context.get("score_home", 0))
+        score_a = int(self.current_context.get("score_away", 0))
+        set_number = int(self.current_context.get("set_number", 1) or 1)
+        note = f"Cambio campo ({score_h}-{score_a}, set {set_number})"
+        event_id = self._persist_event(
+            notes=note,
+            kind=self.HISTORY_KIND_SYSTEM,
+        )
+
+        self.rally_history.append({"snapshot": snapshot, "event_id": event_id})
+        self.subtitle.setText(note)
+        self._append_history(
+            f"{self._format_elapsed()} | {note}",
+            event_id=event_id,
+            kind=self.HISTORY_KIND_SYSTEM,
+        )
 
     def _register_point(self, side: str):
         # Registra un punto per la squadra
@@ -7152,6 +9472,8 @@ class ScoutPanel(QWidget):
                     self.current_context["score_home"] = int(set_record.score_home or 0)
                     self.current_context["score_away"] = int(set_record.score_away or 0)
                     self.timeouts_used = {"home": 0, "away": 0}
+                    self.subs_used = {"home": 0, "away": 0}
+                    self.challenges_used = {"home": 0, "away": 0}
                     self.elapsed_seconds = int(set_record.duration or 0)
                     self.elapsed_seconds_exact = float(max(0, self.elapsed_seconds))
 
@@ -7202,6 +9524,14 @@ class ScoutPanel(QWidget):
                             if set_n == current_set_num:
                                 self.timeouts_used[ev_side] += 1
                             timeout_by_set[set_n][ev_side] += 1
+                        elif note.startswith("SUB:"):
+                            if set_n == current_set_num:
+                                ev_side = "home" if event.team_side == "a" else "away"
+                                self.subs_used[ev_side] += 1
+                        elif note.startswith("CHALLENGE:"):
+                            if set_n == current_set_num:
+                                ev_side = "home" if event.team_side == "a" else "away"
+                                self.challenges_used[ev_side] += 1
                         rot = getattr(event, "rotation", None)
                         rot_str = f" [R{rot}]" if rot and rot > 0 else ""
                         timestamp_text = self._format_seconds(
@@ -7278,6 +9608,8 @@ class ScoutPanel(QWidget):
             self.away_score.setText("0")
             self.home_court.update_lineup("Casa", {}, libero=None, serving=False)
             self.away_court.update_lineup("Trasferta", {}, libero=None, serving=False)
+            self.home_court.clear_movement()
+            self.away_court.clear_movement()
             self._formation_view.update_lineups({}, {})
             self._clear_player_highlight()
             if hasattr(self, "code_input"):
@@ -7380,6 +9712,8 @@ class ScoutPanel(QWidget):
         self._ensure_set_with_events()
 
         self._load_set_state_from_db()
+        self._recount_subs_from_db()
+        self._recount_challenges_from_db()
         self._populate_set_selector()
 
         self._populate_court_from_lineup()
@@ -7458,6 +9792,10 @@ class ScoutPanel(QWidget):
             set_num = self.current_context.get("set_number", 1)
             self._add_set_marker(set_num)
 
+        live_state = self.current_context.get("live_state")
+        if isinstance(live_state, dict) and live_state:
+            self._apply_live_state_resume(live_state)
+
         self._refresh_view()
 
         editing = self._is_editing_completed_match()
@@ -7475,6 +9813,126 @@ class ScoutPanel(QWidget):
         else:
             self.events_list.scrollToBottom()
         self.setFocus()
+
+    def start_scout_wizard(self):
+        """Wizard guidato: incontro, formazioni, video, rotazione."""
+        if self.db is None:
+            QMessageBox.information(
+                self, "Scouting Live", "Database non disponibile."
+            )
+            return
+        wizard = ScoutWizardDialog(self.db, self)
+        if wizard.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.apply_wizard_result(wizard.build_payload())
+
+    def apply_wizard_result(self, payload: dict):
+        """Applica il risultato del wizard: persist + contesto + servizio."""
+        if not payload or not payload.get("match_id"):
+            return
+        self._persist_wizard_setup(payload)
+        self.load_match_context(payload)
+        side = payload.get("initial_serving_side") or "home"
+        self._set_initial_service(side)
+        vtype = str(payload.get("video_type") or "none")
+        vsource = payload.get("video_source") or ""
+        if vtype != "none":
+            self.wizard_video_requested.emit(vtype, str(vsource))
+        home = payload.get("home_team", {}).get("name", "Casa")
+        away = payload.get("away_team", {}).get("name", "Ospiti")
+        serving = payload.get("home_team", {}).get("name") if side == "home" else payload.get("away_team", {}).get("name")
+        self.subtitle.setText(
+            f"Setup completato: {home} vs {away} — "
+            f"Rotazione {payload.get('initial_rotation', 1)}, servizio {serving}"
+        )
+
+    def _persist_wizard_setup(self, payload: dict):
+        """Persiste titolari, libero, lineup ruotate, video e stato match."""
+        if self.db is None:
+            return
+        import json
+        try:
+            with self.db.session_scope() as session:
+                from volleyball_scout.core.models import (
+                    Match,
+                    MatchPlayer,
+                    MatchSet,
+                )
+
+                match = (
+                    session.query(Match)
+                    .filter_by(id=int(payload["match_id"]))
+                    .first()
+                )
+                if match is None:
+                    return
+                match.status = "in_progress"
+                if payload.get("video_path"):
+                    match.video_path = str(payload["video_path"])
+
+                for side, team_key in (("home", "home_team"), ("away", "away_team")):
+                    team_data = payload.get(team_key, {})
+                    team_id = team_data.get("id")
+                    lineup = team_data.get("lineup", {})
+                    libero = team_data.get("libero")
+                    rows = (
+                        session.query(MatchPlayer)
+                        .filter_by(match_id=match.id, team_id=team_id)
+                        .all()
+                    )
+                    on_court = {
+                        int(v) for v in lineup.values() if v is not None
+                    }
+                    if rows:
+                        for row in rows:
+                            num = int(row.number or 0)
+                            row.is_starter = num in on_court
+                            row.is_libero = (
+                                libero is not None and num == int(libero)
+                            )
+                    elif team_id is not None:
+                        # Nuovo incontro: crea il roster dalla rosa della squadra
+                        from volleyball_scout.core.models import Player as PlayerModel
+
+                        squad = (
+                            session.query(PlayerModel)
+                            .filter_by(team_id=team_id)
+                            .order_by(PlayerModel.number.asc())
+                            .all()
+                        )
+                        for p in squad:
+                            num = int(p.number or 0)
+                            session.add(
+                                MatchPlayer(
+                                    match_id=match.id,
+                                    player_id=int(p.id),
+                                    team_id=team_id,
+                                    number=p.number,
+                                    role=p.role,
+                                    is_libero=(
+                                        bool(p.is_libero)
+                                        or (libero is not None and num == int(libero))
+                                    ),
+                                    is_starter=num in on_court,
+                                )
+                            )
+
+                set_record = (
+                    session.query(MatchSet)
+                    .filter_by(match_id=match.id, set_number=1)
+                    .first()
+                )
+                if set_record is None:
+                    set_record = MatchSet(match_id=match.id, set_number=1)
+                    session.add(set_record)
+                set_record.home_lineup = json.dumps(
+                    payload.get("home_team", {}).get("lineup", {})
+                )
+                set_record.away_lineup = json.dumps(
+                    payload.get("away_team", {}).get("lineup", {})
+                )
+        except Exception:
+            logger.exception("Wizard: errore persist setup")
 
     def _migrate_schema(self):
         try:
@@ -7515,6 +9973,7 @@ class ScoutPanel(QWidget):
 
     def closeEvent(self, event):
         """Gestisce la chiusura del pannello di scouting."""
+        self._autosave_live_state()
         if self.timer_running:
             self.timer.stop()
             self.timer_running = False

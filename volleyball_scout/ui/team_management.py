@@ -46,7 +46,7 @@ except ImportError:
 class ModifyPlayerDialog(QDialog):
     """Dialog per modificare i dettagli di un giocatore"""
 
-    ROLES = ["Palleggiatore", "Opposto", "Schiacciatore", "Centrale", "Libero"]
+    ROLES = ["Palleggiatore", "Opposto", "Schiacciatore", "Centrale", "Libero", "Universale"]
 
     def __init__(self, player=None, parent=None):
         """Inizializza dialog modifica giocatore."""
@@ -206,6 +206,14 @@ class TeamManagementWidget(QWidget):
         )
         btn_add_team.clicked.connect(self.enable_team_form)
         header_layout.addWidget(btn_add_team)
+
+        btn_import_team = QPushButton("Importa Squadra (.sq)")
+        btn_import_team.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_DirOpenIcon)
+        )
+        btn_import_team.clicked.connect(self.import_team_sq)
+        header_layout.addWidget(btn_import_team)
+
         main_layout.addLayout(header_layout)
 
         # Team management section con QSplitter
@@ -396,6 +404,40 @@ class TeamManagementWidget(QWidget):
         except Exception as e:
             print(f"❌ Errore caricamento squadre: {e}")
             QMessageBox.critical(self, "Errore", f"Errore caricamento squadre: {e}")
+
+    def import_team_sq(self):
+        """Importa una squadra da un file DataVolley .sq"""
+        from volleyball_scout.importers.datavolley_team_importer import (
+            DataVolleyTeamImporter,
+        )
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importa squadra da DataVolley", "",
+            "File squadra DataVolley (*.sq);;Tutti i file (*)",
+        )
+        if not path:
+            return
+
+        try:
+            session = self.db.get_session()
+            importer = DataVolleyTeamImporter(session)
+            result = importer.import_file(path)
+            session.close()
+
+            skipped = (
+                f", {result['players_skipped']} già presenti"
+                if result["players_skipped"]
+                else ""
+            )
+            QMessageBox.information(
+                self, "Import completato",
+                f"Squadra importata: {result['team_name']} "
+                f"({result['players_created']} giocatrici aggiunte{skipped})",
+            )
+            self.load_teams()
+        except Exception as e:
+            print(f"❌ Errore import squadra: {e}")
+            QMessageBox.critical(self, "Errore", f"Errore import squadra: {e}")
 
     def on_team_selected(self, item: QListWidgetItem):
         """Quando viene selezionata una squadra"""

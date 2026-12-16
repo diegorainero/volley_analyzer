@@ -6,17 +6,18 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from volleyball_scout.core.models import Match, MatchSet, Player, ScoutEvent, Team
+from volleyball_scout.importers.team_matching import find_matching_team
 
 logger = logging.getLogger(__name__)
 
 SKILL_MAP = {
     "SQ": "S", "SH": "S", "SM": "S", "SF": "S",
-    "RQ": "R", "RM": "R",
-    "SE": "E", "EH": "E", "EU": "E", "EQ": "E", "EO": "E", "EM": "E", "EP": "E",
-    "AH": "A", "AU": "A", "AM": "A", "AQ": "A", "AO": "A", "TT": "A",
-    "FU": "F", "FH": "F",
-    "BH": "B", "BM": "B", "BO": "B", "BD": "B",
-    "DH": "D", "BU": "D",
+    "RQ": "R", "RM": "R", "RH": "R",
+    "SE": "E", "EH": "E", "EU": "E", "EQ": "E", "EO": "E", "EM": "E", "EP": "E", "ET": "E",
+    "AH": "A", "AU": "A", "AM": "A", "AQ": "A", "AO": "A", "AP": "A", "AT": "A", "TT": "A",
+    "FU": "F", "FH": "F", "FQ": "F", "FM": "F",
+    "BH": "B", "BM": "B", "BO": "B", "BD": "B", "BQ": "B", "BT": "B", "BP": "B",
+    "DH": "D", "BU": "D", "DU": "D", "DP": "D",
 }
 
 EVAL_MAP = {"#": "#", "+": "+", "!": "!", "-": "-", "=": "=", "/": "/"}
@@ -31,8 +32,10 @@ class DataVolleyImporter:
         self.current_rotation_away = 1
         self.ts_reference: float = 0.0
         self.attack_combo_map: dict[str, dict] = {}
+        self.linked_teams: list[dict] = []
 
     def import_file(self, dvw_path: str | Path) -> dict:
+        self.linked_teams = []
         self._migrate_schema()
         dvw_path = Path(dvw_path)
         with open(dvw_path, encoding="utf-8", errors="replace") as f:
@@ -49,20 +52,30 @@ class DataVolleyImporter:
         self._parse_attack_combos(sections)
         self._compute_ts_reference(scout_lines)
 
-        home_team = self._get_or_create_team(teams_data["home"])
-        away_team = self._get_or_create_team(teams_data["away"])
+        home_team = self._resolve_team(teams_data["home"], players_home)
+        away_team = self._resolve_team(teams_data["away"], players_away)
 
         match = self._create_match(match_data, home_team, away_team, video_path)
         if match is None:
             self.session.rollback()
-            return {"duplicate": True, "home_team": home_team.name, "away_team": away_team.name}
+            return {
+                "duplicate": True,
+                "home_team": home_team.name,
+                "away_team": away_team.name,
+                "linked_teams": list(self.linked_teams),
+            }
         self._import_players(players_home, home_team, match)
         self._import_players(players_away, away_team, match)
         self._create_sets(match, set_scores)
         self._import_events(match, home_team, away_team, scout_lines, set_scores)
 
         self.session.commit()
-        return {"match_id": match.id, "home_team": home_team.name, "away_team": away_team.name}
+        return {
+            "match_id": match.id,
+            "home_team": home_team.name,
+            "away_team": away_team.name,
+            "linked_teams": list(self.linked_teams),
+        }
 
     def _compute_ts_reference(self, scout_lines: list[str]):
         for line in scout_lines:
@@ -130,15 +143,34 @@ class DataVolleyImporter:
         return result
 
     def _decode_hex_name(self, raw: str) -> str:
+        """Decode Data Volley 4 encoded names: 0x0f + '2' + uppercase hex
+        of the cp1252 bytes of the plain name. Falls back to legacy '\\x'
+        prefixes and passes plain names through unchanged."""
+        raw = (raw or "").strip()
+        if not raw:
+            return raw
         try:
-            if raw.startswith("\\x"):
-                return bytes.fromhex(raw[2:]).decode("utf-16-be")
-            if raw.startswith("\\") and re.match(r"^\\x[0-9A-Fa-f]+", raw):
+            # DV4: \x0f marker + '2' + hex-encoded cp1252 bytes
+            if raw.startswith("\x0f2"):
                 hex_part = raw[2:]
-                return bytes.fromhex(hex_part).decode("utf-16-be")
-        except Exception:
+                if hex_part and re.fullmatch(r"[0-9A-Fa-f]+", hex_part):
+                    return bytes.fromhex(hex_part).decode("cp1252")
+            # Backward compat: literal "\x" text prefix
+            if raw.startswith("\\x"):
+                hex_part = raw[2:]
+                if hex_part and re.fullmatch(r"[0-9A-Fa-f]+", hex_part):
+                    return bytes.fromhex(hex_part).decode("utf-16-be")
+        except (ValueError, UnicodeDecodeError):
             pass
         return raw
+
+    @staticmethod
+    def _encode_hex_name(name: str) -> str:
+        """Mirror of _decode_hex_name for exporters: 0x0f + '2' + uppercase
+        hex of cp1252 bytes. Non-cp1252 characters are replaced."""
+        name = name or ""
+        encoded = name.encode("cp1252", errors="replace").hex().upper()
+        return "\x0f2" + encoded
 
     def _parse_players(self, sections: dict, side: str) -> list[dict]:
         key = f"3PLAYERS-{side}"
@@ -154,25 +186,26 @@ class DataVolleyImporter:
                     continue
                 player = {
                     "number": number,
-                    "last_name": self._clean_name(parts[8] if len(parts) > 8 else ""),
-                    "first_name": self._clean_name(parts[9] if len(parts) > 9 else ""),
+                    "last_name": self._clean_name(parts[9] if len(parts) > 9 else ""),
+                    "first_name": self._clean_name(parts[10] if len(parts) > 10 else ""),
                     "role": "",
-                    "is_libero": "L" in parts[10:12] if len(parts) > 10 else False,
+                    "is_libero": False,
                     "shirt": int(parts[2]) if len(parts) > 2 and parts[2].lstrip("0").isdigit() else number,
                 }
-                if len(parts) > 11:
-                    if parts[11].strip() == "L":
+                # parts[12]: "L" libero, "C" captain
+                if len(parts) > 12:
+                    marker = parts[12].strip().upper()
+                    if marker == "L":
                         player["is_libero"] = True
+                    elif marker == "C":
+                        player["role"] = "C"
                 players.append(player)
         return players
 
     def _clean_name(self, raw: str) -> str:
-        raw = raw.strip()
-        if raw.startswith("\\x"):
-            raw = self._decode_hex_name(raw)
+        raw = self._decode_hex_name((raw or "").strip())
         raw = raw.replace("\\x00", "")
-        raw = raw.strip()
-        return raw
+        return raw.strip()
 
     def _parse_sets(self, sections: dict) -> list[list[int]]:
         sets = []
@@ -234,6 +267,24 @@ class DataVolleyImporter:
                 continue
             lines.append(raw)
         return lines
+
+    def _resolve_team(self, data: dict, players: list[dict]) -> Team:
+        """Link the DVW side to an existing Team when there is real evidence,
+        otherwise fall back to the plain get-or-create behavior."""
+        team = find_matching_team(
+            self.session,
+            data.get("name", ""),
+            data.get("code", ""),
+            players,
+        )
+        if team is not None:
+            dvw_name = (data.get("name") or "").strip()
+            if team.name != dvw_name:
+                self.linked_teams.append(
+                    {"dvw_name": data.get("name"), "team_name": team.name}
+                )
+            return team
+        return self._get_or_create_team(data)
 
     def _get_or_create_team(self, data: dict) -> Team:
         name = data.get("name", "Sconosciuta")
@@ -343,13 +394,22 @@ class DataVolleyImporter:
                             rotation_home = 1
                             rotation_away = 1
 
+                # Rotazioni autorevoli dalle colonne [9] / [10] (1-6)
+                if len(parts) > 10:
+                    rh = parts[9].strip()
+                    ra = parts[10].strip()
+                    if rh.isdigit() and 1 <= int(rh) <= 6:
+                        rotation_home = int(rh)
+                    if ra.isdigit() and 1 <= int(ra) <= 6:
+                        rotation_away = int(ra)
+
                 parsed = self._parse_scout_line(line)
                 if not parsed or parsed.get("kind") == "set_marker":
                     continue
                 kind = parsed["kind"]
                 team_side = parsed["team_side"]
 
-                if current_set not in lineup_stored:
+                if current_set not in lineup_stored and kind == "action":
                     lineup = self._extract_lineup(line)
                     if lineup:
                         self._store_lineup(match, current_set, lineup)
@@ -482,6 +542,12 @@ class DataVolleyImporter:
 
                     combo_code = parsed.get("attack_combo")
                     combo_info = self.attack_combo_map.get(combo_code.upper()) if combo_code else None
+                    set_code = parsed.get("set_code")
+                    note = f"{skill_code}{eval_str}{zone_str}{player_str}"
+                    # Attack trailing modifier (e.g. ~H/~P/~T/~S after zones)
+                    modifier = parsed.get("attack_modifier")
+                    if modifier:
+                        note += f" ~{modifier}"
                     event = ScoutEvent(
                         match_id=match.id,
                         set_id=self._set_id(match, current_set),
@@ -492,6 +558,7 @@ class DataVolleyImporter:
                         zone_end=parsed.get("zone_end"),
                         attack_combo=combo_code,
                         combo_type=combo_info["type"] if combo_info else None,
+                        set_code=set_code if internal_skill == "E" else None,
                         score_home=score_home,
                         score_away=score_away,
                         video_timestamp=ts,
@@ -557,27 +624,31 @@ class DataVolleyImporter:
         pos_codes = ["P1", "P2", "P3", "P4", "P5", "P6"]
         home_nums = [p.strip() for p in parts[14:20]]
         away_nums = [p.strip() for p in parts[20:26]]
-        if any(not n.isdigit() for n in home_nums + away_nums):
+        if all(n.isdigit() for n in home_nums):
+            home = dict(zip(pos_codes, home_nums))
+        if all(n.isdigit() for n in away_nums):
+            away = dict(zip(pos_codes, away_nums))
+        if not home and not away:
             return None
-        for pos, num in zip(pos_codes, home_nums):
-            home[pos] = num
-        for pos, num in zip(pos_codes, away_nums):
-            away[pos] = num
         return {"home": home, "away": away}
 
     def _store_lineup(self, match: Match, set_number: int, lineup: dict):
         from sqlalchemy import update
         import json
+        values = {}
+        if lineup.get("home"):
+            values["home_lineup"] = json.dumps(lineup["home"])
+        if lineup.get("away"):
+            values["away_lineup"] = json.dumps(lineup["away"])
+        if not values:
+            return
         stmt = (
             update(MatchSet)
             .where(
                 MatchSet.match_id == match.id,
                 MatchSet.set_number == set_number,
             )
-            .values(
-                home_lineup=json.dumps(lineup["home"]),
-                away_lineup=json.dumps(lineup["away"]),
-            )
+            .values(**values)
         )
         self.session.execute(stmt)
 
@@ -657,9 +728,6 @@ class DataVolleyImporter:
                 "timestamp": ts,
             }
 
-        if code_part.startswith("$"):
-            return {"kind": "point", "team_side": team_side}
-
         m_action = re.match(
             r"(\d{1,2})([A-Z]{2})([#+!\-=/\*]?)",
             code_part,
@@ -670,42 +738,86 @@ class DataVolleyImporter:
             result["skill"] = m_action.group(2)
             result["evaluation"] = m_action.group(3) or None
 
-            rest = code_part[m_action.end():]
-            tech_part = rest.split(";")[0] if ";" in rest else rest
-            segments = [s for s in tech_part.split("~") if s]
-            known_combos = {
-                "X1", "X2", "XM", "XG", "XC", "XD", "X7", "XS", "XO", "XF",
-                "XP", "XB", "XR", "X9", "XT", "X3", "X4", "XQ", "X5", "X0", "X6", "X8",
-                "CD", "CB", "CF", "C5", "C0", "C6", "C8",
-                "V5", "V0", "V6", "V8", "VB", "VP", "VR", "V3",
-                "P2", "PR", "PP", "P3",
-                "K1", "K2", "K7", "KC", "KM", "KP", "KE", "KF",
-            }
-            internal_skill = SKILL_MAP.get(result["skill"], "")
-            has_trajectory = internal_skill in ("A", "S")
-            for seg in segments:
-                potential = seg[:2].upper()
-                if potential in known_combos and not result.get("attack_combo"):
-                    result["attack_combo"] = potential
-                if has_trajectory:
-                    zone_m = re.search(r"(\d)(\d)", seg)
-                    if zone_m:
-                        result["zone_start"] = zone_m.group(1)
-                        result["zone_end"] = zone_m.group(2)
-                    elif not result.get("zone_end"):
-                        single_z = re.search(r"(\d)", seg)
-                        if single_z:
-                            result["zone_end"] = single_z.group(1)
-                else:
-                    if not result.get("zone_end"):
-                        single_z = re.search(r"(\d)", seg)
-                        if single_z:
-                            result["zone_end"] = single_z.group(1)
-
+            self._apply_action_segments(result, code_part[m_action.end():])
             result["line_raw"] = code_part
             return result
 
+        # Azioni anonime senza numero di giocatore (es. battute Click&Scout:
+        # *$$SH-~~~~8D). Il $$ plain senza skill resta un marker di punto.
+        m_anon = re.match(r"\$\$([A-Z]{2})([#+!\-=/\*]?)(.*)", code_part)
+        if m_anon:
+            result["kind"] = "action"
+            result["player_number"] = None
+            result["skill"] = m_anon.group(1)
+            result["evaluation"] = m_anon.group(2) or None
+
+            self._apply_action_segments(result, m_anon.group(3))
+            result["line_raw"] = code_part
+            return result
+
+        if code_part.startswith("$"):
+            return {"kind": "point", "team_side": team_side}
+
         return None
+
+    def _apply_action_segments(self, result: dict, rest: str) -> None:
+        tech_part = rest.split(";")[0] if ";" in rest else rest
+        segments = [s for s in tech_part.split("~") if s]
+        known_combos = {
+            "X1", "X2", "XM", "XG", "XC", "XD", "X7", "XS", "XO", "XF",
+            "XP", "XB", "XR", "X9", "XT", "X3", "X4", "XQ", "X5", "X0", "X6", "X8", "XA",
+            "CD", "CB", "CF", "C5", "C0", "C6", "C8", "C1", "C2", "C7", "CC", "CA",
+            "V5", "V0", "V6", "V8", "VB", "VP", "VR", "V3",
+            "P2", "PR", "PP", "P3",
+            "K1", "K2", "K7", "KC", "KM", "KP", "KE", "KF",
+        }
+        internal_skill = SKILL_MAP.get(result["skill"], "")
+        has_trajectory = internal_skill in ("A", "S")
+        for seg in segments:
+            potential = seg[:2].upper()
+            in_known = potential in known_combos
+            in_map = potential in self.attack_combo_map
+            if (in_known or in_map) and not result.get("attack_combo"):
+                # Attacks only carry a real combo; skip "M3"-style modifiers
+                if internal_skill != "A" or in_map or potential in known_combos:
+                    result["attack_combo"] = potential
+            if has_trajectory:
+                zone_m = re.search(r"(\d)(\d)", seg)
+                if zone_m:
+                    result["zone_start"] = zone_m.group(1)
+                    result["zone_end"] = zone_m.group(2)
+                elif not result.get("zone_end"):
+                    single_z = re.search(r"(\d)", seg)
+                    if single_z:
+                        result["zone_end"] = single_z.group(1)
+            else:
+                if not result.get("zone_end"):
+                    single_z = re.search(r"(\d)", seg)
+                    if single_z:
+                        result["zone_end"] = single_z.group(1)
+
+        # Trailing segments: set code for E skill, attack modifier for A skill
+        combo_seg = None
+        if result.get("attack_combo"):
+            for i, seg in enumerate(segments):
+                if seg[:2].upper() == result["attack_combo"]:
+                    combo_seg = i
+                    break
+        if internal_skill == "E":
+            for seg in reversed(segments):
+                if seg and re.fullmatch(r"[A-Z]{1,2}", seg):
+                    result["set_code"] = seg
+                    break
+        elif internal_skill == "A":
+            for seg in reversed(segments):
+                if not seg:
+                    continue
+                if combo_seg is not None and seg[:2].upper() == result.get("attack_combo"):
+                    continue
+                if re.fullmatch(r"[A-Z]{1,2}[0-9]?", seg):
+                    result["attack_modifier"] = re.match(r"[A-Z]{1,2}", seg).group(0)
+                    break
+                break
 
     def _extract_timestamp(self, line: str) -> float | None:
         parts = line.split(";")

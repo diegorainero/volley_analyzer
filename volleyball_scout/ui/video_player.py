@@ -28,6 +28,11 @@ try:
 except Exception:
     cv2 = None
 
+try:
+    from volleyball_scout.ui.zoomable_video_label import ZoomableVideoLabel
+except ImportError:  # package imported as a relative sibling module
+    from .zoomable_video_label import ZoomableVideoLabel
+
 
 class CaptureWorker(QThread):
     """Acquisizione frame in thread separato con supporto seek per file."""
@@ -543,13 +548,10 @@ class VideoPlayer(QWidget):
         controls_row.addStretch()
         layout.addLayout(controls_row)
 
-        self.preview_label = QLabel("Anteprima video non ancora disponibile")
-        self.preview_label.setMinimumHeight(320)
-        self.preview_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_label.setStyleSheet(
-            "border: none; border-radius: 8px; padding: 8px;"
+        self.preview_label = ZoomableVideoLabel(
+            "Anteprima video non ancora disponibile"
         )
-        self.preview_label.setWordWrap(True)
+        self.preview_label.setMinimumHeight(240)
         layout.addWidget(self.preview_label, 1)
 
         self.status_label = QLabel("Stato: inattivo")
@@ -614,7 +616,7 @@ class VideoPlayer(QWidget):
             self,
             "Seleziona video",
             "",
-            "Video (*.mp4 *.avi *.mov *.mkv *.m4v);;Tutti i file (*)",
+            "Video (*.mp4 *.avi *.mov *.mkv *.webm *.m4v);;Tutti i file (*)",
         )
         if file_path:
             self.source_input.setText(file_path)
@@ -1586,12 +1588,7 @@ class VideoPlayer(QWidget):
         ).copy()
 
         pixmap = QPixmap.fromImage(image)
-        scaled = pixmap.scaled(
-            self.preview_label.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.preview_label.setPixmap(scaled)
+        self.preview_label.set_frame(pixmap)
 
     def _disconnect_source(self, silent: bool = False, user_requested: bool = True):
 # Disconnette sorgente video.
@@ -1630,8 +1627,7 @@ class VideoPlayer(QWidget):
         self._update_pause_button_state()
         self._update_record_button_state()
         self.status_label.setText("Stato: inattivo")
-        self.preview_label.clear()
-        self.preview_label.setText("Anteprima video non ancora disponibile")
+        self.preview_label.set_message("Anteprima video non ancora disponibile")
         if hasattr(self, "metrics_label"):
             self.metrics_label.setText("Metriche: inattivo")
             self.metrics_label.setStyleSheet("font-size: 11px; color: #777;")

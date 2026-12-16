@@ -127,15 +127,12 @@ def get_section_icon(section_name: str, size: int = 20) -> QIcon:
 
 
 def get_role_icon(role_name: str, size: int = 16) -> QIcon:
-    """Restituisce l'icona web associata al ruolo del giocatore."""
-    if not role_name:
-        return QIcon()
+    """Restituisce l'icona web associata al ruolo del giocatore.
 
-    key = role_name.strip().lower()
-    file_name = ROLE_ICON_FILES.get(key)
-    if not file_name:
-        return QIcon()
-
+    Empty or unknown roles fall back to the 'universale' icon.
+    """
+    key = (role_name or "").strip().lower()
+    file_name = ROLE_ICON_FILES.get(key, ROLE_ICON_FILES["universale"])
     return _icon_from_svg_path(ROLES_DIR / file_name, size=size)
 
 

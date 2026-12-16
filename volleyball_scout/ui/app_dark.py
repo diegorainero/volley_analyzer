@@ -25,6 +25,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+logger = logging.getLogger(__name__)
+
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
@@ -44,7 +46,7 @@ except ImportError:
     try:
         from .team_management import TeamManagementWidget
     except ImportError as e:
-        print(f"⚠️ Warning: TeamManagementWidget not available: {e}")
+        logger.warning("TeamManagementWidget not available: %s", e)
         TeamManagementWidget = None
 
 try:
@@ -64,13 +66,14 @@ except ImportError:
 from volleyball_scout.ui.window_utils import clamp_window_to_screen
 
 try:
-    from volleyball_scout.ui.scout_panel import ScoutPanel
+    from volleyball_scout.ui.scout_panel import ScoutPanel, ScoutWizardDialog
 except ImportError:
     try:
-        from .scout_panel import ScoutPanel
+        from .scout_panel import ScoutPanel, ScoutWizardDialog
     except ImportError as e:
         print(f"⚠️ Warning: ScoutPanel not available: {e}")
         ScoutPanel = None
+        ScoutWizardDialog = None
 
 try:
     from volleyball_scout.ui.stats_view import StatsView
@@ -485,7 +488,7 @@ class LoginDialog(QDialog):
 class PlaceholderWidget(QWidget):
     """Placeholder widget per sezioni non disponibili"""
 
-    def __init__(self, title="Coming Soon", parent=None):
+    def __init__(self, title="Coming Soon", parent=None, detail: str = ""):
         # Inizializza il widget segnaposto con un titolo.
         super().__init__(parent)
         layout = QVBoxLayout()
@@ -499,6 +502,14 @@ class PlaceholderWidget(QWidget):
         label.setStyleSheet("color: #94A3B8;")
 
         layout.addWidget(label)
+
+        if detail:
+            detail_label = QLabel(str(detail))
+            detail_label.setWordWrap(True)
+            detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            detail_label.setStyleSheet("color: #F87171;")
+            layout.addWidget(detail_label)
+
         layout.addStretch()
         self.setLayout(layout)
 
@@ -713,6 +724,10 @@ class VolleyballScoutApp(QMainWindow):
         self.setWindowTitle("Volleyball Scout")
         self.setGeometry(100, 100, 1400, 780)
         clamp_window_to_screen(self, fallback_width=1400, fallback_height=780)
+        # Avvia a tutto schermo (massimizzato)
+        self.setWindowState(
+            self.windowState() | Qt.WindowState.WindowMaximized
+        )
 
         # Set window icon if available
         if callable(get_logo_icon):
@@ -793,6 +808,13 @@ class VolleyballScoutApp(QMainWindow):
         action_import.triggered.connect(self._import_datavolley)
         file_menu.addAction(action_import)
 
+        action_import_team = QAction("Importa squadra da DataVolley (.sq)...", self)
+        action_import_team.setIcon(
+            self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        )
+        action_import_team.triggered.connect(self._import_team_sq)
+        file_menu.addAction(action_import_team)
+
         file_menu.addSeparator()
 
         action_exit = QAction("Esci", self)
@@ -814,20 +836,23 @@ class VolleyballScoutApp(QMainWindow):
         action_dashboard = QAction("Dashboard", self)
         if callable(get_section_icon):
             action_dashboard.setIcon(get_section_icon("dashboard", size=18))
+        action_dashboard.setShortcut("Ctrl+1")
         action_dashboard.triggered.connect(lambda: self._show_section("dashboard"))
         view_menu.addAction(action_dashboard)
 
         view_menu.addSeparator()
 
-        action_video = QAction("Video Analisi AI", self)
+        action_video = QAction("Video Analisi (AI)…", self)
         if callable(get_section_icon):
             action_video.setIcon(get_section_icon("video_analisi", size=18))
+        action_video.setShortcut("Ctrl+2")
         action_video.triggered.connect(lambda: self._show_section("video_analisi"))
         view_menu.addAction(action_video)
 
-        action_visual = QAction("Analisi Visiva", self)
+        action_visual = QAction("Analisi Visiva (manuale)", self)
         if callable(get_section_icon):
             action_visual.setIcon(get_section_icon("video_analysis", size=18))
+        action_visual.setShortcut("Ctrl+3")
         action_visual.triggered.connect(
             lambda: self._show_section("video_analysis")
         )
@@ -838,24 +863,28 @@ class VolleyballScoutApp(QMainWindow):
         action_teams = QAction("Squadre e Giocatori", self)
         if callable(get_section_icon):
             action_teams.setIcon(get_section_icon("teams", size=18))
+        action_teams.setShortcut("Ctrl+4")
         action_teams.triggered.connect(lambda: self._show_section("teams"))
         view_menu.addAction(action_teams)
 
         action_roster = QAction("Gestione incontri", self)
         if callable(get_section_icon):
             action_roster.setIcon(get_section_icon("roster", size=18))
+        action_roster.setShortcut("Ctrl+5")
         action_roster.triggered.connect(lambda: self._show_section("roster"))
         view_menu.addAction(action_roster)
 
         action_scout = QAction("Scouting Live", self)
         if callable(get_section_icon):
             action_scout.setIcon(get_section_icon("scout", size=18))
-        action_scout.triggered.connect(lambda: self._show_section("scout"))
+        action_scout.setShortcut("Ctrl+6")
+        action_scout.triggered.connect(lambda: self._enter_scout_section())
         view_menu.addAction(action_scout)
 
         action_stats = QAction("Statistiche", self)
         if callable(get_section_icon):
             action_stats.setIcon(get_section_icon("stats", size=18))
+        action_stats.setShortcut("Ctrl+7")
         action_stats.triggered.connect(lambda: self._show_section("stats"))
         view_menu.addAction(action_stats)
 
@@ -940,9 +969,12 @@ class VolleyballScoutApp(QMainWindow):
 
         path, _ = QFileDialog.getOpenFileName(
             self, "Importa da DataVolley", "",
-            "File DataVolley (*.dvw);;Tutti i file (*)",
+            "File DataVolley (*.dvw *.sq);;Tutti i file (*)",
         )
         if not path:
+            return
+        if path.lower().endswith(".sq"):
+            self._import_datavolley_team(path)
             return
         try:
             session = self.db.get_session()
@@ -955,15 +987,56 @@ class VolleyballScoutApp(QMainWindow):
                     f"Partita {result['home_team']} vs {result['away_team']} già importata.",
                 )
             else:
+                message = f"Partita importata: {result['home_team']} vs {result['away_team']}"
+                linked = result.get("linked_teams") or []
+                if linked:
+                    message += (
+                        "\nSquadre collegate a squadre esistenti: "
+                        + ", ".join(
+                            f"{link['dvw_name']} → {link['team_name']}" for link in linked
+                        )
+                    )
                 QMessageBox.information(
                     self, "Import completato",
-                    f"Partita importata: {result['home_team']} vs {result['away_team']}",
+                    message,
                 )
                 self._refresh_matches_list()
                 self._show_section("roster")
         except Exception as e:
             logger.exception("Errore import DataVolley")
             QMessageBox.critical(self, "Errore import", str(e))
+
+    def _import_datavolley_team(self, path: str):
+        from PyQt6.QtWidgets import QMessageBox
+        from volleyball_scout.importers.datavolley_team_importer import (
+            DataVolleyTeamImporter,
+        )
+
+        try:
+            session = self.db.get_session()
+            importer = DataVolleyTeamImporter(session)
+            result = importer.import_file(path)
+            session.close()
+            skipped = f", {result['players_skipped']} già presenti" if result["players_skipped"] else ""
+            QMessageBox.information(
+                self, "Import completato",
+                f"Squadra importata: {result['team_name']} "
+                f"({result['players_created']} giocatrici aggiunte{skipped})",
+            )
+            self._show_section("teams")
+        except Exception as e:
+            logger.exception("Errore import squadra DataVolley")
+            QMessageBox.critical(self, "Errore import", str(e))
+
+    def _import_team_sq(self):
+        from PyQt6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importa squadra da DataVolley", "",
+            "File squadra DataVolley (*.sq);;Tutti i file (*)",
+        )
+        if path:
+            self._import_datavolley_team(path)
 
     def _refresh_matches_list(self):
         if hasattr(self, "dashboard") and hasattr(self.dashboard, "refresh"):
@@ -976,7 +1049,7 @@ class VolleyballScoutApp(QMainWindow):
         """Setup di tutte le sezioni disponibili"""
         # 1. Dashboard
         if self.db is not None:
-            self.dashboard = DashboardView(self.db, on_navigate=self._show_section)
+            self.dashboard = DashboardView(self.db, on_navigate=self._navigate_section)
             if hasattr(self.dashboard, "set_theme"):
                 self.dashboard.set_theme(self.is_dark_theme)
         else:
@@ -989,10 +1062,19 @@ class VolleyballScoutApp(QMainWindow):
                 self.teams_widget = TeamManagementWidget(self.db)
                 self.teams_widget.load_teams()
             except Exception as e:
-                print(f"⚠️ Error creating TeamManagementWidget: {e}")
-                self.teams_widget = PlaceholderWidget("Squadre e Giocatori")
+                logger.exception("Errore creazione TeamManagementWidget")
+                self.teams_widget = PlaceholderWidget(
+                    "Squadre e Giocatori", detail=f"Errore caricamento sezione: {e}"
+                )
         else:
-            self.teams_widget = PlaceholderWidget("Squadre e Giocatori")
+            self.teams_widget = PlaceholderWidget(
+                "Squadre e Giocatori",
+                detail=(
+                    "Modulo team_management non importabile"
+                    if not TeamManagementWidget
+                    else ""
+                ),
+            )
         self.content_stack.addWidget(self.teams_widget)
 
         # 3. Gestione incontri
@@ -1052,6 +1134,11 @@ class VolleyballScoutApp(QMainWindow):
                         self.scout_panel.set_video_playback_state
                     )
 
+            if hasattr(self.scout_panel, "wizard_video_requested"):
+                self.scout_panel.wizard_video_requested.connect(
+                    self._on_wizard_video
+                )
+
             embedded_in_panel = False
             if hasattr(self, "scout_panel") and hasattr(
                 self.scout_panel, "set_video_widget"
@@ -1101,6 +1188,41 @@ class VolleyballScoutApp(QMainWindow):
 
         if section_id in section_map:
             self.content_stack.setCurrentIndex(section_map[section_id])
+            # Refresh on entry so data changed elsewhere (DVW import, matches) is visible.
+            if section_id == "teams":
+                widget = getattr(self, "teams_widget", None)
+                if widget is not None and hasattr(widget, "load_teams"):
+                    try:
+                        widget.load_teams()
+                    except Exception as exc:
+                        print(f"[WARN] Refresh squadre non riuscito: {exc}")
+            elif section_id == "roster":
+                widget = getattr(self, "roster_widget", None)
+                if widget is not None and hasattr(widget, "load_matches"):
+                    try:
+                        widget.load_matches()
+                    except Exception as exc:
+                        print(f"[WARN] Refresh incontri non riuscito: {exc}")
+
+    def _navigate_section(self, section_id: str):
+        """Routing navigazione: Scouting Live passa dal wizard se vuoto."""
+        if section_id == "scout":
+            self._enter_scout_section()
+            return
+        self._show_section(section_id)
+
+    def _enter_scout_section(self):
+        """Entra in Scouting Live: wizard guidato se nessun match è caricato."""
+        self._show_section("scout")
+        panel = getattr(self, "scout_panel", None)
+        if panel is None:
+            return
+        if getattr(panel, "current_context", None):
+            return  # match già caricato (resume da Gestione Incontri)
+        if callable(getattr(panel, "start_scout_wizard", None)):
+            panel.start_scout_wizard()
+        else:
+            panel.load_match_context({})
 
     def _launch_video_analysis(self):
         """Apre Video Analisi AI in una finestra separata."""
@@ -1112,6 +1234,13 @@ class VolleyballScoutApp(QMainWindow):
                 return
             except RuntimeError:
                 self._video_window = None
+
+        # The video package is importable both as src.volley_analizer.* and
+        # volley_analizer.* (dual layout); some modules use the bare name, so
+        # the src/ directory itself must be on sys.path.
+        src_dir = str(Path(__file__).resolve().parents[2] / "src")
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
 
         try:
             from src.volley_analizer.ui.app import MainWindow as VideoMainWindow
@@ -1174,6 +1303,37 @@ class VolleyballScoutApp(QMainWindow):
 
         self._show_section("scout")
 
+    def _on_wizard_video(self, video_type: str, video_source: str):
+        """Collega la sorgente video scelta nel wizard al player incorporato."""
+        player = getattr(self, "video_player", None)
+        if player is None:
+            return
+        try:
+            if video_type == "file" and video_source:
+                idx = player.source_type.findData("file")
+                if idx >= 0:
+                    player.source_type.setCurrentIndex(idx)
+                player.source_input.setText(str(video_source))
+                player.connect_current_source()
+                player.toggle_pause()
+            elif video_type == "ip" and video_source:
+                idx = player.source_type.findData("ip")
+                if idx >= 0:
+                    player.source_type.setCurrentIndex(idx)
+                player.source_input.setText(str(video_source))
+                player.connect_current_source()
+                player.toggle_pause()
+            elif video_type == "webcam":
+                idx = player.source_type.findData("webcam")
+                if idx >= 0:
+                    player.source_type.setCurrentIndex(idx)
+                    if player.webcam_sources.count() > 0:
+                        player.webcam_sources.setCurrentIndex(0)
+                player.connect_current_source()
+                player.toggle_pause()
+        except Exception:
+            logger.exception("Wizard video: errore collegamento sorgente")
+
     def _on_set_finished(self, payload: dict):
         """Dopo Fine Set, torna alla gestione incontri o chiude il match se concluso."""
         match_completed = (
@@ -1198,7 +1358,7 @@ class VolleyballScoutApp(QMainWindow):
             self.roster_widget.refresh_matches()
 
     def _on_roster_setup_completed(self):
-        """Dopo il roster completo, torna alla gestione incontri."""
+        """Dopo il roster completo, apre il wizard scouting direttamente sulle formazioni."""
         match_id = None
 
         if hasattr(self, "roster_widget"):
@@ -1206,7 +1366,24 @@ class VolleyballScoutApp(QMainWindow):
             if isinstance(current_match, dict):
                 match_id = current_match.get("id")
 
-        # Torna alla gestione incontri
+        panel = getattr(self, "scout_panel", None)
+        if (
+            match_id is not None
+            and getattr(self, "db", None) is not None
+            and panel is not None
+            and ScoutWizardDialog is not None
+            and callable(getattr(panel, "apply_wizard_result", None))
+        ):
+            wizard = ScoutWizardDialog(self.db, self)
+            if wizard.open_on_formations(int(match_id)):
+                if wizard.exec() == QDialog.DialogCode.Accepted:
+                    panel.apply_wizard_result(wizard.build_payload())
+                    self._navigate_section("scout")
+                    if hasattr(self, "roster_widget") and hasattr(self.roster_widget, "refresh_matches"):
+                        self.roster_widget.refresh_matches()
+                    return
+
+        # Fallback (annullamento o wizard non disponibile): torna alla gestione incontri
         self._show_section("roster")
 
         if hasattr(self, "roster_widget") and hasattr(self.roster_widget, "refresh_matches"):

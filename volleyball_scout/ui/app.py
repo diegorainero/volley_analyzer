@@ -2,6 +2,7 @@
 Volleyball Scout - Main PyQt6 Application with Integrated Menu Navigation
 """
 
+import logging
 import sys
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+logger = logging.getLogger(__name__)
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -46,7 +49,7 @@ except ImportError:
         from ..core.models import Player, Team
         from .team_management import TeamManagementWidget
     except ImportError as e:
-        print(f"⚠️ Warning: TeamManagementWidget not available: {e}")
+        logger.warning("TeamManagementWidget not available: %s", e)
         TeamManagementWidget = None
         Team = None
         Player = None
@@ -117,11 +120,19 @@ except ImportError:
 
 # Simple placeholder widgets
 class PlaceholderWidget(QWidget):
-    def __init__(self, title="Coming Soon", parent=None):
+    def __init__(self, title="Coming Soon", parent=None, detail: str = ""):
         # Inizializza il widget segnaposto con un titolo.
         super().__init__(parent)
         layout = QVBoxLayout()
         layout.addWidget(QLabel(f"<h2>{title}</h2>"))
+
+        if detail:
+            detail_label = QLabel(str(detail))
+            detail_label.setWordWrap(True)
+            detail_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            detail_label.setStyleSheet("color: #F87171;")
+            layout.addWidget(detail_label)
+
         layout.addStretch()
         self.setLayout(layout)
 
@@ -332,10 +343,19 @@ class VolleyballScoutApp(QMainWindow):
                 # Load teams data
                 self.teams_widget.load_teams()
             except Exception as e:
-                print(f"⚠️ Error creating TeamManagementWidget: {e}")
-                self.teams_widget = PlaceholderWidget("👥 Squadre e Giocatori")
+                logger.exception("Errore creazione TeamManagementWidget")
+                self.teams_widget = PlaceholderWidget(
+                    "👥 Squadre e Giocatori", detail=f"Errore caricamento sezione: {e}"
+                )
         else:
-            self.teams_widget = PlaceholderWidget("👥 Squadre e Giocatori")
+            self.teams_widget = PlaceholderWidget(
+                "👥 Squadre e Giocatori",
+                detail=(
+                    "Modulo team_management non importabile"
+                    if not TeamManagementWidget
+                    else ""
+                ),
+            )
         self.content_stack.addWidget(self.teams_widget)
 
         # 3. Gestione incontri

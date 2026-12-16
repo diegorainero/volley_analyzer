@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import csv
 import json
+from collections import deque
 from pathlib import Path
 from threading import Condition
+
+import numpy as np
 
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QImage, QKeyEvent, QKeySequence, QPixmap, QShortcut
@@ -31,6 +34,20 @@ try:
     import cv2
 except Exception:
     cv2 = None
+
+try:
+    from volleyball_scout.ui.zoomable_video_label import ZoomableVideoLabel
+except ImportError:  # package imported as a relative sibling module
+    from .zoomable_video_label import ZoomableVideoLabel
+
+# Pose model for the biomechanical lines overlay (repo-root relative,
+# never CWD-dependent).
+POSE_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "yolov8n-pose.pt"
+
+# Biomech overlay tuning
+KPT_CONF_THRESHOLD = 0.4  # joints/segments below this confidence are skipped
+EMA_ALPHA = 0.55          # temporal smoothing: new*detect + (1-new)*previous
+TRAJ_MATCH_DIST = 120.0   # max px distance for nearest-neighbor slot matching
 
 from volleyball_scout.core.video_analysis import (
     VideoMarker,
@@ -156,6 +173,13 @@ class VideoAnalysisPanel(QWidget):
         self.capture = None
         self.worker: AnalysisFrameWorker | None = None
 
+        # Biomechanical lines overlay state (lazy pose engine)
+        self._pose_model = None
+        self._pose_unavailable = False
+        # Per-slot state: raw center history (trajectories) + EMA-smoothed
+        # 17-keypoint array of the last detection.
+        self._pose_history: dict[int, dict] = {}
+
         self.playback_timer = QTimer(self)
         self.playback_timer.timeout.connect(self._on_playback_tick)
 
@@ -190,9 +214,8 @@ class VideoAnalysisPanel(QWidget):
         self.frame_label = QLabel("Frame 0/0 — 00:00:00.000 — 0.000 fps")
         layout.addWidget(self.frame_label)
 
-        self.video_view = QLabel("Apri un video per iniziare l'analisi.")
-        self.video_view.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.video_view.setMinimumSize(900, 560)
+        self.video_view = ZoomableVideoLabel("Apri un video per iniziare l'analisi.")
+        self.video_view.setMinimumHeight(400)
         self.video_view.setStyleSheet("background-color: #0F172A; color: #64748B;")
         layout.addWidget(self.video_view, 5)
 
@@ -237,6 +260,17 @@ class VideoAnalysisPanel(QWidget):
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
         controls.addWidget(QLabel("Velocità:"))
         controls.addWidget(self.speed_combo)
+
+        self.biomech_btn = QPushButton("Linee biomeccaniche")
+        self.biomech_btn.setCheckable(True)
+        self.biomech_btn.setChecked(False)
+        self.biomech_btn.setEnabled(False)
+        self.biomech_btn.setToolTip(
+            "Mostra scheletro biomeccanico e traiettoria di movimento sul frame"
+        )
+        self.biomech_btn.toggled.connect(self._on_biomech_toggled)
+        controls.addWidget(self.biomech_btn)
+
         controls.addStretch()
         layout.addLayout(controls)
 
@@ -329,6 +363,7 @@ class VideoAnalysisPanel(QWidget):
         self.current_frame = 0
         self._next_request_frame = 0
         self.playing = False
+        self._pose_history.clear()  # new video = new trajectories
         self.btn_play.setText("▶ Play")
         self.video_label.setText(self.video_path)
 
@@ -341,6 +376,7 @@ class VideoAnalysisPanel(QWidget):
             self.timeline_slider,
             self.jump_spin,
             self.speed_combo,
+            self.biomech_btn,
             self.btn_back10,
             self.btn_back1,
             self.btn_play,
@@ -398,6 +434,14 @@ class VideoAnalysisPanel(QWidget):
     def _show_frame(self, frame):
         if cv2 is None:
             return
+        if self.biomech_btn.isChecked():
+            # Whole draw guarded: a pose failure must never break display.
+            try:
+                self._draw_biomech_lines(frame)
+            except Exception as exc:
+                print(f"[WARN] Linee biomeccaniche disattivate: {exc}")
+                self.biomech_btn.setChecked(False)
+                self._pose_history.clear()
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         height, width, _ = rgb.shape
         image = QImage(
@@ -408,13 +452,267 @@ class VideoAnalysisPanel(QWidget):
             QImage.Format.Format_RGB888,
         )
         pixmap = QPixmap.fromImage(image)
-        scaled = pixmap.scaled(
-            self.video_view.width(),
-            self.video_view.height(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        self.video_view.setPixmap(scaled)
+        self.video_view.set_frame(pixmap)
+
+    # --- biomechanical lines --------------------------------------------
+
+    def _on_biomech_toggled(self, checked: bool) -> None:
+        """Enable/disable the biomechanical lines overlay."""
+        if not checked:
+            self._pose_history.clear()
+            return
+        if self._ensure_pose_model() is None:
+            self.biomech_btn.setChecked(False)
+
+    def _ensure_pose_model(self):
+        """Lazily load the pose model; returns None when unavailable."""
+        if self._pose_unavailable:
+            return None
+        if self._pose_model is None:
+            if not POSE_MODEL_PATH.exists():
+                self._pose_unavailable = True
+                QMessageBox.warning(
+                    self,
+                    "Linee biomeccaniche",
+                    f"Modello pose non disponibile: {POSE_MODEL_PATH} non trovato.",
+                )
+                return None
+            try:
+                from ultralytics import YOLO
+
+                self._pose_model = YOLO(str(POSE_MODEL_PATH))
+            except Exception as exc:
+                self._pose_unavailable = True
+                QMessageBox.warning(
+                    self,
+                    "Linee biomeccaniche",
+                    f"Modello pose non disponibile: {exc}",
+                )
+                return None
+        return self._pose_model
+
+    def _draw_biomech_lines(self, frame) -> None:
+        """Overlay biomechanical skeletons and movement trajectories in-place."""
+        model = self._ensure_pose_model()
+        if model is None:
+            return
+        # imgsz 960: ~2x CPU vs 640, but only on user-stepped/displayed frames
+        # here — steadier joints on fast action are worth the cost.
+        results = model.predict(frame, imgsz=960, conf=0.25, verbose=False)
+        persons: list[
+            tuple[
+                list[tuple[float, float]],
+                list[float] | None,
+                tuple[float, float] | None,
+            ]
+        ] = []
+        for result in results:
+            keypoints = getattr(result, "keypoints", None)
+            if keypoints is None or keypoints.xy is None:
+                continue
+            confs = getattr(keypoints, "conf", None)
+            for i, row in enumerate(keypoints.xy):
+                pts = [(float(p[0]), float(p[1])) for p in row]
+                conf_list: list[float] | None = None
+                if confs is not None:
+                    try:
+                        conf_list = [float(c) for c in confs[i]]
+                    except Exception:
+                        conf_list = None  # defensive: fall back to draw-all
+                center = self._person_center(pts, conf_list)
+                persons.append((pts, conf_list, center))
+
+        # Trajectories: match RAW body centers to history slots, then smooth
+        # the 17 keypoints of every matched slot with an EMA.
+        prev_centers = {
+            key: slot["centers"][-1]
+            for key, slot in self._pose_history.items()
+            if slot["centers"]
+        }
+        used_keys: set[int] = set()
+        matched_keys: set[int] = set()
+        assigned: list[tuple[list[tuple[float, float]], list[float] | None]] = []
+        for pts, confs, center in persons:
+            if center is None:
+                # No reliable torso: skeleton only, no trajectory/slot work.
+                assigned.append((pts, confs))
+                continue
+            best_key: int | None = None
+            best_dist = TRAJ_MATCH_DIST * TRAJ_MATCH_DIST
+            for key, prev in prev_centers.items():
+                if key in used_keys:
+                    continue
+                dist = (prev[0] - center[0]) ** 2 + (prev[1] - center[1]) ** 2
+                if dist < best_dist:
+                    best_dist = dist
+                    best_key = key
+            if best_key is None:
+                free = 0
+                while free in self._pose_history:
+                    free += 1
+                self._pose_history[free] = {
+                    "centers": deque(maxlen=15),
+                    "smoothed": None,
+                }
+                best_key = free
+            slot = self._pose_history[best_key]
+            used_keys.add(best_key)
+            matched_keys.add(best_key)
+            slot["centers"].append(center)
+            slot["smoothed"] = self._smooth_keypoints(
+                slot["smoothed"], pts, EMA_ALPHA
+            )
+            assigned.append((slot["smoothed"], confs))
+        # Drop slots whose person disappeared (no ghost trails)
+        for key in list(self._pose_history.keys()):
+            if key not in matched_keys:
+                del self._pose_history[key]
+
+        # Skeletons: drawn from the smoothed keypoints with the NEW frame's
+        # confidence gating.
+        for smooth_pts, confs in assigned:
+            self._draw_skeleton(frame, smooth_pts, confs)
+
+        # Draw trajectory polylines (white) through recent raw centers
+        for slot in self._pose_history.values():
+            hist = slot["centers"]
+            if len(hist) < 2:
+                continue
+            points = np.array([(int(x), int(y)) for x, y in hist], dtype=np.int32)
+            cv2.polylines(frame, [points], False, (255, 255, 255), 3, cv2.LINE_AA)
+            cv2.circle(
+                frame, (int(hist[-1][0]), int(hist[-1][1])), 3,
+                (255, 255, 255), -1, cv2.LINE_AA,
+            )
+
+    @staticmethod
+    def _smooth_keypoints(previous, current, alpha: float):
+        """EMA-smooth per joint: new*alpha + prev*(1-alpha); first frame = raw."""
+        if previous is None:
+            return current
+        return [
+            (
+                alpha * cx + (1.0 - alpha) * px,
+                alpha * cy + (1.0 - alpha) * py,
+            )
+            for (cx, cy), (px, py) in zip(current, previous)
+        ]
+
+    @staticmethod
+    def _mid(a, b):
+        """Midpoint of two points, or None when either is invisible (0,0)."""
+        if (a[0] == 0.0 and a[1] == 0.0) or (b[0] == 0.0 and b[1] == 0.0):
+            return None
+        return ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+
+    @classmethod
+    def _person_center(cls, pts, confs=None):
+        """Body center = midpoint of (mid-shoulder, mid-hip).
+
+        With confidences available, requires all four torso joints (L/R
+        shoulder + L/R hip) above KPT_CONF_THRESHOLD and visible; otherwise
+        returns None (no trajectory update for this person).
+        """
+        idxs = (5, 6, 11, 12)
+        if confs is not None:
+            if any(float(confs[i]) < KPT_CONF_THRESHOLD for i in idxs):
+                return None
+        if any(pts[i][0] == 0.0 and pts[i][1] == 0.0 for i in idxs):
+            return None
+        sho = cls._mid(pts[5], pts[6])
+        hip = cls._mid(pts[11], pts[12])
+        if sho is None or hip is None:
+            return None
+        return ((sho[0] + hip[0]) / 2.0, (sho[1] + hip[1]) / 2.0)
+
+    def _draw_skeleton(self, frame, pts, confs=None) -> None:
+        """Draw one person's kinetic-chain skeleton (COCO indices).
+
+        When ``confs`` is provided, joints/segments are drawn only when the
+        involved keypoint confidences are >= KPT_CONF_THRESHOLD; None falls
+        back to visibility-only (draw everything).
+        """
+        WHITE = (255, 255, 255)
+        CYAN = (255, 255, 0)
+        ORANGE = (0, 165, 255)
+        YELLOW = (0, 255, 255)
+        GREEN = (0, 255, 0)
+        MAGENTA = (255, 0, 255)
+
+        def endpoint(idx):
+            """(point, conf) for a joint index; conf None = no gating info."""
+            conf = None if confs is None else float(confs[idx])
+            return (pts[idx][0], pts[idx][1]), conf
+
+        def midpoint_ep(i, j):
+            """(midpoint, conf=min(i,j)) or None when a source is invisible."""
+            mid = self._mid(pts[i], pts[j])
+            if mid is None:
+                return None
+            conf = None
+            if confs is not None:
+                conf = min(float(confs[i]), float(confs[j]))
+            return mid, conf
+
+        def usable(ep):
+            if ep is None:
+                return False
+            (x, y), conf = ep
+            if x == 0.0 and y == 0.0:
+                return False
+            return conf is None or conf >= KPT_CONF_THRESHOLD
+
+        def segment(ea, eb, color):
+            if not (usable(ea) and usable(eb)):
+                return
+            (ax, ay), _ = ea
+            (bx, by), _ = eb
+            cv2.line(
+                frame,
+                (int(ax), int(ay)),
+                (int(bx), int(by)),
+                color, 3, cv2.LINE_AA,
+            )
+
+        def joint(ep, color):
+            if not usable(ep):
+                return
+            (x, y), _ = ep
+            cv2.circle(
+                frame, (int(x), int(y)), 4, color, -1, cv2.LINE_AA
+            )
+
+        sho_ep = midpoint_ep(5, 6)
+        hip_ep = midpoint_ep(11, 12)
+        # Spine + head line: white
+        if sho_ep is not None and hip_ep is not None:
+            segment(sho_ep, hip_ep, WHITE)
+        if sho_ep is not None:
+            segment(endpoint(0), sho_ep, WHITE)
+            joint(sho_ep, WHITE)
+        # Shoulders / hips lines: cyan
+        segment(endpoint(5), endpoint(6), CYAN)
+        segment(endpoint(11), endpoint(12), CYAN)
+        # Arm chains: left orange, right yellow
+        segment(endpoint(5), endpoint(7), ORANGE)
+        segment(endpoint(7), endpoint(9), ORANGE)
+        segment(endpoint(6), endpoint(8), YELLOW)
+        segment(endpoint(8), endpoint(10), YELLOW)
+        # Leg chains: left green, right magenta
+        segment(endpoint(11), endpoint(13), GREEN)
+        segment(endpoint(13), endpoint(15), GREEN)
+        segment(endpoint(12), endpoint(14), MAGENTA)
+        segment(endpoint(14), endpoint(16), MAGENTA)
+        # Joint dots in chain colors
+        for idx, color in (
+            (5, CYAN), (6, CYAN), (11, CYAN), (12, CYAN),
+            (5, ORANGE), (7, ORANGE), (9, ORANGE),
+            (6, YELLOW), (8, YELLOW), (10, YELLOW),
+            (11, GREEN), (13, GREEN), (15, GREEN),
+            (12, MAGENTA), (14, MAGENTA), (16, MAGENTA),
+            (0, WHITE),
+        ):
+            joint(endpoint(idx), color)
 
     def _update_position_ui(self):
         n = self.current_frame
